@@ -5147,6 +5147,8 @@ OfficeDeck.prototype.setNotes = function (i, text) {
       SK.claimNudged = 0;   // 0.9.361: narrated-success demand counter (per run)
       SK.webRounds = 0;
       SK.pageReads = 0;
+      SK.pageConts = 0;    // 0.9.365: was never reset - one run that used 6 continuations blocked them in every later run
+      SK.capFinalDone = false;   // 0.9.365: ONE forced "answer with what you have" re-ask per run when an internal budget runs out
       SK.webResults = "";
       if (!(SK.clarifyAnswer && SK.clarifyAnswer.expect === instruction)) SK.clarifyChain = 0;   // a free new ask resets the clarify chain
       var webPromise = Promise.resolve("");
@@ -5219,7 +5221,7 @@ OfficeDeck.prototype.setNotes = function (i, text) {
             nums.sort(function (a, b) { return a - b; });
           }
           if ((wantRead || wantEdit) && nums.length) {
-            SK.readRounds = (SK.readRounds || 0) + 1;   // the shared 2-read budget
+            SK.readRounds = (SK.readRounds || 0) + 1;   // the shared 6-read budget
             setStatus("Reading slide(s) " + nums.join(", ") + " in full\u2026", "busy");
             preReadDone = SK.deck.readSlides(nums).then(function (full) {
               dbg("pre.read_slide", { slides: nums, chars: full.length });
@@ -5317,8 +5319,20 @@ OfficeDeck.prototype.setNotes = function (i, text) {
       function webLookupThen(resp) {
         var pre = tryParse(resp.text);
         if ((SK.webRounds || 0) >= 3) {
+          // 0.9.365: a budget-exhausted guard must not END the run - the
+          // canned line is not an answer. ONE forced re-ask tells the model
+          // to decide with the results already in its context; the plain
+          // pane truth below only ships if the model asks AGAIN anyway.
+          if (!SK.capFinalDone) {
+            SK.capFinalDone = true;
+            messages = messages.concat([{ role: "user", content:
+              "WEB BUDGET: live web lookups already ran " + (SK.webRounds || 0) +
+              " time(s) this run and the results are above. Do NOT reply with web_lookup again. Decide with the results you have, or state plainly what you could not verify. Answer the ORIGINAL USER REQUEST now; the required JSON format rules apply again." }]);
+            setStatus("Web-lookup budget reached - answering with the results already read…", "busy");
+            return mainAsk2();
+          }
           return { ok: true, kind: "reply",
-                   text: "Web lookups were already run the maximum of 3 times this run. Decide with the results you have, or state what you could not verify." };
+                   text: "Web lookups were already run the maximum of 3 times this run. The model was asked once to answer with the results it has, but it kept asking to look up more. Run the same request again, or give it the facts it is missing." };
         }
         SK.webRounds = (SK.webRounds || 0) + 1;
         dbg("web_lookup", { round: SK.webRounds, profile: prof.name });
@@ -5356,12 +5370,30 @@ OfficeDeck.prototype.setNotes = function (i, text) {
         var url = String(pre.url || "");
         var frm = (typeof pre.from === "number" && pre.from > 0) ? Math.floor(pre.from) : 0;
         if ((SK.pageReads || 0) >= 4) {
+          // 0.9.365: forced final-answer round instead of ending on the guard
+          if (!SK.capFinalDone) {
+            SK.capFinalDone = true;
+            messages = messages.concat([{ role: "user", content:
+              "PAGE-READ BUDGET: " + (SK.pageReads || 0) +
+              " page(s) were already fetched this run and their text is above. Do NOT reply with read_page again. Decide with the text you have, or state plainly what you could not verify. Answer the ORIGINAL USER REQUEST now; the required JSON format rules apply again." }]);
+            setStatus("Page-read budget reached - answering with what was already read…", "busy");
+            return mainAsk2();
+          }
           return { ok: true, kind: "reply",
-                   text: "Page reads were already run the maximum of 4 times this run. Decide with the text you have, or state what you could not verify." };
+                   text: "Page reads were already run the maximum of 4 times this run. The model was asked once to answer with the text it has, but it kept asking to read more. Run the same request again, or check the sources yourself." };
         }
         if (frm > 0 && (SK.pageConts || 0) >= 6) {
+          // 0.9.365: forced final-answer round instead of ending on the guard
+          if (!SK.capFinalDone) {
+            SK.capFinalDone = true;
+            messages = messages.concat([{ role: "user", content:
+              "PAGE-EXTENSION BUDGET: this run already extended page text " + (SK.pageConts || 0) +
+              " time(s) and the parts fetched so far are above. Do NOT ask for another continuation. Decide with the text you have, or state plainly what you could not verify. Answer the ORIGINAL USER REQUEST now; the required JSON format rules apply again." }]);
+            setStatus("Page-extension budget reached - answering with what was already read…", "busy");
+            return mainAsk2();
+          }
           return { ok: true, kind: "reply",
-                   text: "This run already extended page text " + (SK.pageConts || 0) + " times. Decide with the text you have, or state what you could not verify." };
+                   text: "This run already extended page text " + (SK.pageConts || 0) + " times. The model was asked once to answer with the text it has, but it kept asking for more of the page. Run the same request again, or check the source yourself." };
         }
         if (frm > 0) { SK.pageConts = (SK.pageConts || 0) + 1; }
         else { SK.pageReads = (SK.pageReads || 0) + 1; }
@@ -5389,8 +5421,10 @@ OfficeDeck.prototype.setNotes = function (i, text) {
       }
       // read_slide: the model asked for the FULL text of specific slide(s);
       // fetch it from the deck and re-ask with it (same flow as web_lookup),
-      // bounded to 2 read rounds per run so a model that keeps asking cannot
-      // loop forever.
+      // bounded to 6 read rounds per run (0.9.365, was 2 - a whole-deck
+      // review legitimately needs more text than 2x12 slides; a persistent
+      // asker still cannot loop forever: the budget ends in ONE forced
+      // answer round, then the run stops).
       function readSlideThen(resp) {
         var pre = tryParse(resp.text);
         var lim = SK.lastCtx ? SK.lastCtx.slideCount : 0;
@@ -5402,12 +5436,25 @@ OfficeDeck.prototype.setNotes = function (i, text) {
         if (!idxs.length)
           return { ok: true, kind: "reply",
                    text: "read_slide needs 1-based slide numbers from the outline (this deck has " + lim + " slide(s)). Ask again with valid numbers, or answer from the outline." };
-        if ((SK.readRounds || 0) >= 2)
+        if ((SK.readRounds || 0) >= 6) {
+          // 0.9.365: a read-budget guard must not END the run - the canned
+          // line was surfacing as the final chat answer ("refusal"). ONE
+          // forced re-ask demands the answer from the text already above;
+          // the plain pane truth below only ships if the model asks AGAIN.
+          if (!SK.capFinalDone) {
+            SK.capFinalDone = true;
+            messages = messages.concat([{ role: "user", content:
+              "READ BUDGET: full slide text was already fetched " + (SK.readRounds || 0) +
+              " time(s) this run and is above. Do NOT reply with read_slide again. Answer the ORIGINAL USER REQUEST now using the outline and the full slide text already above; if specific slides are still missing, NAME them plainly in your answer instead of asking for them. The required JSON format rules apply again." }]);
+            setStatus("Read budget reached - answering with the text already read…", "busy");
+            return mainAsk2();
+          }
           // 0.9.357: plain reply text (NOT re-wrapped JSON) - the stringify
           // wrapper could surface as a raw {"kind":"reply",...} string in the
           // pane when the synthetic skips the re-parse
           return { ok: true, kind: "reply",
-                   text: "Full slide text was already provided twice in this run. Answer from it now, or ask the user for specifics." };
+                   text: "Full slide text was provided " + (SK.readRounds || 0) + " time(s) in this run, and the model was already asked once to answer with it, but it asked to read more slides instead. Run the same request again, or name specific slides to check." };
+        }
         SK.readRounds = (SK.readRounds || 0) + 1;
         setStatus("Reading slide(s) " + idxs.join(", ") + " in full…", "busy");
         return SK.deck.readSlides(idxs).then(function (full) {
@@ -5971,12 +6018,23 @@ OfficeDeck.prototype.setNotes = function (i, text) {
           return parsed;
         });
       };
-      return runRetry().then(function (parsed) {
+      // 0.9.365: internal rounds (lookups/reads/the forced answer) can resolve
+      // the run loop with the RAW /api/chat response - no .ok, so the caller
+      // re-parses; but values that bypass the main re-parse need this edge
+      // normalize (the raw shape rendered as "Shown as text" with the JSON
+      // wrapper in the reply box).
+      var normalizeRunResult = function (r) {
+        if (r && typeof r.ok === "boolean") return r;
+        var pN = tryParse(String((r && r.text) || ""));
+        if (pN.ok) return pN;
+        return { ok: false, text: String((r && r.text) || "") };
+      };
+      return runRetry().then(normalizeRunResult).then(function (parsed) {
         if (parsed && !parsed.ok && !String(parsed.text || "").trim() && !SK.emptyRunRetried) {
           SK.emptyRunRetried = true;
           dbg("run.emptyRetry", {});
           setStatus("Empty reply - running the same ask one more time…", "busy");
-          return runRetry();
+          return runRetry().then(normalizeRunResult);
         }
         return parsed;
       }).then(function (parsed) {

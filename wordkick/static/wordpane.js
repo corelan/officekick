@@ -4811,7 +4811,9 @@ function applyOps(deck, ops, ctx) {
       SK.lastCtx = ctx;
       SK.webRounds = 0;
       SK.pageReads = 0;
-      SK.readRounds = 0;   // 0.9.355: shared 2-read budget (pre-read + read_paragraph)
+      SK.pageConts = 0;    // 0.9.365: was never reset - one run that used 6 continuations blocked them in every later run
+      SK.readRounds = 0;   // 0.9.365: shared read budget, now 6 (pre-read + read_paragraph; was 2)
+      SK.capFinalDone = false;   // 0.9.365: ONE forced "answer with what you have" re-ask per run when an internal budget runs out
       SK.claimNudged = 0;   // 0.9.361: narrated-success demand counter (per run)
       SK.webResults = "";
       // 0.9.339: a wording/review ask over a LARGE document cannot be one
@@ -5055,7 +5057,7 @@ function applyOps(deck, ops, ctx) {
             }
           }
           if ((wantRead || wantEdit || (rangeVerb && docNoun)) && nums.length) {
-            SK.readRounds = (SK.readRounds || 0) + 1;   // the shared 2-read budget
+            SK.readRounds = (SK.readRounds || 0) + 1;   // the shared 6-read budget
             var isRange = nums.length >= 8 && nums[0] < nums[nums.length - 1] && (nums[nums.length - 1] - nums[0] + 1) === nums.length;
             setStatus(isRange
               ? "Reading the document (paragraphs " + nums[0] + " to " + nums[nums.length - 1] + ") in full\u2026"
@@ -5162,8 +5164,20 @@ function applyOps(deck, ops, ctx) {
       function webLookupThen(resp) {
         var pre = tryParse(resp.text);
         if ((SK.webRounds || 0) >= 3) {
+          // 0.9.365: a budget-exhausted guard must not END the run - the
+          // canned line is not an answer. ONE forced re-ask tells the model
+          // to decide with the results already in its context; the plain
+          // pane truth below only ships if the model asks AGAIN anyway.
+          if (!SK.capFinalDone) {
+            SK.capFinalDone = true;
+            messages = messages.concat([{ role: "user", content:
+              "WEB BUDGET: live web lookups already ran " + (SK.webRounds || 0) +
+              " time(s) this run and the results are above. Do NOT reply with web_lookup again. Decide with the results you have, or state plainly what you could not verify. Answer the ORIGINAL USER REQUEST now; the required JSON format rules apply again." }]);
+            setStatus("Web-lookup budget reached - answering with the results already read…", "busy");
+            return mainAsk2();
+          }
           return { ok: true, kind: "reply",
-                   text: "Web lookups were already run the maximum of 3 times this run. Decide with the results you have, or state what you could not verify." };
+                   text: "Web lookups were already run the maximum of 3 times this run. The model was asked once to answer with the results it has, but it kept asking to look up more. Run the same request again, or give it the facts it is missing." };
         }
         SK.webRounds = (SK.webRounds || 0) + 1;
         dbg("web_lookup", { round: SK.webRounds });
@@ -5201,12 +5215,30 @@ function applyOps(deck, ops, ctx) {
         var url = String(pre.url || "");
         var frm = (typeof pre.from === "number" && pre.from > 0) ? Math.floor(pre.from) : 0;
         if ((SK.pageReads || 0) >= 4) {
+          // 0.9.365: forced final-answer round instead of ending on the guard
+          if (!SK.capFinalDone) {
+            SK.capFinalDone = true;
+            messages = messages.concat([{ role: "user", content:
+              "PAGE-READ BUDGET: " + (SK.pageReads || 0) +
+              " page(s) were already fetched this run and their text is above. Do NOT reply with read_page again. Decide with the text you have, or state plainly what you could not verify. Answer the ORIGINAL USER REQUEST now; the required JSON format rules apply again." }]);
+            setStatus("Page-read budget reached - answering with what was already read…", "busy");
+            return mainAsk2();
+          }
           return { ok: true, kind: "reply",
-                   text: "Page reads were already run the maximum of 4 times this run. Decide with the text you have, or state what you could not verify." };
+                   text: "Page reads were already run the maximum of 4 times this run. The model was asked once to answer with the text it has, but it kept asking to read more. Run the same request again, or check the sources yourself." };
         }
         if (frm > 0 && (SK.pageConts || 0) >= 6) {
+          // 0.9.365: forced final-answer round instead of ending on the guard
+          if (!SK.capFinalDone) {
+            SK.capFinalDone = true;
+            messages = messages.concat([{ role: "user", content:
+              "PAGE-EXTENSION BUDGET: this run already extended page text " + (SK.pageConts || 0) +
+              " time(s) and the parts fetched so far are above. Do NOT ask for another continuation. Decide with the text you have, or state plainly what you could not verify. Answer the ORIGINAL USER REQUEST now; the required JSON format rules apply again." }]);
+            setStatus("Page-extension budget reached - answering with what was already read…", "busy");
+            return mainAsk2();
+          }
           return { ok: true, kind: "reply",
-                   text: "This run already extended page text " + (SK.pageConts || 0) + " times. Decide with the text you have, or state what you could not verify." };
+                   text: "This run already extended page text " + (SK.pageConts || 0) + " times. The model was asked once to answer with the text it has, but it kept asking for more of the page. Run the same request again, or check the source yourself." };
         }
         if (frm > 0) { SK.pageConts = (SK.pageConts || 0) + 1; }
         else { SK.pageReads = (SK.pageReads || 0) + 1; }
@@ -5234,8 +5266,10 @@ function applyOps(deck, ops, ctx) {
       }
       // read_paragraph: the model asked for the FULL text of specific
       // paragraph(s) (outline previews are cut at 180 chars); fetch and
-      // re-ask, bounded to 2 read rounds per run (SlideKick read_slide
-      // contract - a model that keeps asking cannot loop forever).
+      // re-ask, bounded to 6 read rounds per run (0.9.365, was 2 - a whole
+      // document chapter review legitimately needs more text than 2x12
+      // paragraphs; a persistent asker still cannot loop forever: the
+      // budget ends in ONE forced answer round, then the run stops).
       function readParagraphThen(resp) {
         var pre = tryParse(resp.text);
         var lim = ctx ? (ctx.paragraphCount || 0) : 0;
@@ -5247,12 +5281,25 @@ function applyOps(deck, ops, ctx) {
         if (!idxs.length)
           return { ok: true, kind: "reply",
                    text: "read_paragraph needs the 1-based paragraph numbers from the outline (this document has " + lim + " paragraph(s)). Reply again with valid numbers, or answer from the outline." };
-        if ((SK.readRounds || 0) >= 2)
+        if ((SK.readRounds || 0) >= 6) {
+          // 0.9.365: a read-budget guard must not END the run - the canned
+          // line was surfacing as the final chat answer ("refusal"). ONE
+          // forced re-ask demands the answer from the text already above;
+          // the plain pane truth below only ships if the model asks AGAIN.
+          if (!SK.capFinalDone) {
+            SK.capFinalDone = true;
+            messages = messages.concat([{ role: "user", content:
+              "READ BUDGET: full paragraph text was already fetched " + (SK.readRounds || 0) +
+              " time(s) this run and is above. Do NOT reply with read_paragraph again. Answer the ORIGINAL USER REQUEST now using the outline and the full paragraph text already above; if specific paragraphs are still missing, NAME them plainly in your answer instead of asking for them. The required JSON format rules apply again." }]);
+            setStatus("Read budget reached - answering with the text already read…", "busy");
+            return mainAsk2();
+          }
           // 0.9.357: plain reply text (NOT re-wrapped JSON) - the stringify
           // wrapper could surface as a raw {"kind":"reply",...} string in the
           // pane when the synthetic skips the re-parse
           return { ok: true, kind: "reply",
-                   text: "Full paragraph text was already provided twice in this run. Answer from it now, or ask the user for specifics." };
+                   text: "Full paragraph text was provided " + (SK.readRounds || 0) + " time(s) in this run, and the model was already asked once to answer with it, but it asked to read more paragraphs instead. Run the same request again, or name specific paragraphs to check." };
+        }
         SK.readRounds = (SK.readRounds || 0) + 1;
         setStatus("Reading paragraph(s) " + idxs.join(", ") + " in full…", "busy");
         return SK.deck.readParagraphs(idxs).then(function (full) {
@@ -5467,12 +5514,23 @@ function applyOps(deck, ops, ctx) {
         });
         });
       };
-      return runCycle().then(function (parsed) {
+      // 0.9.365: internal rounds (lookups/reads/the forced answer) can resolve
+      // the run loop with the RAW /api/chat response - no .ok, so the caller
+      // re-parses; but values that bypass the main re-parse need this edge
+      // normalize (the raw shape rendered as "Shown as text" with the JSON
+      // wrapper in the reply box).
+      var normalizeRunResult = function (r) {
+        if (r && typeof r.ok === "boolean") return r;
+        var pN = tryParse(String((r && r.text) || ""));
+        if (pN.ok) return pN;
+        return { ok: false, text: String((r && r.text) || "") };
+      };
+      return runCycle().then(normalizeRunResult).then(function (parsed) {
         if (parsed && !parsed.ok && !String(parsed.text || "").trim() && !SK.emptyRunRetried) {
           SK.emptyRunRetried = true;
           dbg("run.emptyRetry", {});
           setStatus("Empty reply - running the same ask one more time…", "busy");
-          return runCycle();
+          return runCycle().then(normalizeRunResult);
         }
         return parsed;
       }).then(function (parsed) {

@@ -207,8 +207,10 @@ When the model needs the exact content of another slide (to answer
 slides). SlideKick reads those slides from the deck - in real PowerPoint
 and in the simulator, plain text boxes included; speaker notes are not part
 of read_slide - and re-asks the model with the complete text, which it then
-uses to answer. Up to 2 read rounds per run keep a model from looping.
-The read itself needs no approval: it only reads, it never writes.
+uses to answer. Up to 6 read rounds per run keep a model from looping
+(0.9.365, was 2); when a budget runs out, SlideKick asks the model once to
+answer with the text it already has instead of ending the run on a canned
+line. The read itself needs no approval: it only reads, it never writes.
 
 ## The AI can ask you back (clarify round)
 When a request could plausibly produce a different form of the result - the
@@ -247,6 +249,9 @@ produce a gate row.
   one specific page. A fetched page carries its first 8000 characters; the
   follow-up states how much was shown and lets the model ask for the NEXT
   part (up to 6 continuations per run, they do not use the page budget).
+- When a lookup/read budget runs out, the pane asks the model once to
+  answer with the results it already has instead of ending the run on a
+  canned line (0.9.365).
 - The model never claims a lookup it did not run: if no channel returned
   anything, it says so instead of guessing.
 - **Activity log**: while anything of the above runs, the box under the

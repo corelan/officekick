@@ -128,7 +128,9 @@ improve it), the pane fetches it before the model answers:
   (exactly one clean match) - the pane reads it itself before the first ask
 - otherwise the model replies `{"kind":"read_paragraph","paragraphs":[N]}`
   (1-based outline numbering, max 12) and DocKick re-asks it with the complete
-  text - bounded to 2 read rounds per run
+  text - bounded to 6 read rounds per run (0.9.365, was 2). When a budget
+  runs out, DocKick asks the model once to answer with the text it already
+  has instead of ending the run on a canned line.
 
 Quoting or rewriting from a preview truncates hidden content (field report: a
 legal letter where paragraph 34 ran far past the preview), so DocKick never

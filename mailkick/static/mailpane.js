@@ -3142,6 +3142,8 @@ function applyOps(deck, ops, ctx) {
       }
       SK.webRounds = 0;
       SK.pageReads = 0;
+      SK.pageConts = 0;    // 0.9.365: was never reset - one run that used 6 continuations blocked them in every later run
+      SK.capFinalDone = false;   // 0.9.365: ONE forced "answer with what you have" re-ask per run when an internal budget runs out
       SK.claimNudged = 0;   // 0.9.361: narrated-success demand counter (per run)
       SK.webResults = "";
       if (!(SK.clarifyAnswer && SK.clarifyAnswer.expect === instruction)) SK.clarifyChain = 0;   // a free new ask resets the clarify chain
@@ -3214,8 +3216,20 @@ function applyOps(deck, ops, ctx) {
       function webLookupThen(resp) {
         var pre = tryParse(resp.text);
         if ((SK.webRounds || 0) >= 3) {
+          // 0.9.365: a budget-exhausted guard must not END the run - the
+          // canned line is not an answer. ONE forced re-ask tells the model
+          // to decide with the results already in its context; the plain
+          // pane truth below only ships if the model asks AGAIN anyway.
+          if (!SK.capFinalDone) {
+            SK.capFinalDone = true;
+            messages = messages.concat([{ role: "user", content:
+              "WEB BUDGET: live web lookups already ran " + (SK.webRounds || 0) +
+              " time(s) this run and the results are above. Do NOT reply with web_lookup again. Decide with the results you have, or state plainly what you could not verify. Answer the ORIGINAL USER REQUEST now; the required JSON format rules apply again." }]);
+            setStatus("Web-lookup budget reached - answering with the results already read…", "busy");
+            return mainAsk2();
+          }
           return { ok: true, kind: "reply",
-                   text: "Web lookups were already run the maximum of 3 times this run. Decide with the results you have, or state what you could not verify." };
+                   text: "Web lookups were already run the maximum of 3 times this run. The model was asked once to answer with the results it has, but it kept asking to look up more. Run the same request again, or give it the facts it is missing." };
         }
         SK.webRounds = (SK.webRounds || 0) + 1;
         dbg("web_lookup", { round: SK.webRounds });
@@ -3253,12 +3267,30 @@ function applyOps(deck, ops, ctx) {
         var url = String(pre.url || "");
         var frm = (typeof pre.from === "number" && pre.from > 0) ? Math.floor(pre.from) : 0;
         if ((SK.pageReads || 0) >= 4) {
+          // 0.9.365: forced final-answer round instead of ending on the guard
+          if (!SK.capFinalDone) {
+            SK.capFinalDone = true;
+            messages = messages.concat([{ role: "user", content:
+              "PAGE-READ BUDGET: " + (SK.pageReads || 0) +
+              " page(s) were already fetched this run and their text is above. Do NOT reply with read_page again. Decide with the text you have, or state plainly what you could not verify. Answer the ORIGINAL USER REQUEST now; the required JSON format rules apply again." }]);
+            setStatus("Page-read budget reached - answering with what was already read…", "busy");
+            return mainAsk2();
+          }
           return { ok: true, kind: "reply",
-                   text: "Page reads were already run the maximum of 4 times this run. Decide with the text you have, or state what you could not verify." };
+                   text: "Page reads were already run the maximum of 4 times this run. The model was asked once to answer with the text it has, but it kept asking to read more. Run the same request again, or check the sources yourself." };
         }
         if (frm > 0 && (SK.pageConts || 0) >= 6) {
+          // 0.9.365: forced final-answer round instead of ending on the guard
+          if (!SK.capFinalDone) {
+            SK.capFinalDone = true;
+            messages = messages.concat([{ role: "user", content:
+              "PAGE-EXTENSION BUDGET: this run already extended page text " + (SK.pageConts || 0) +
+              " time(s) and the parts fetched so far are above. Do NOT ask for another continuation. Decide with the text you have, or state plainly what you could not verify. Answer the ORIGINAL USER REQUEST now; the required JSON format rules apply again." }]);
+            setStatus("Page-extension budget reached - answering with what was already read…", "busy");
+            return mainAsk2();
+          }
           return { ok: true, kind: "reply",
-                   text: "This run already extended page text " + (SK.pageConts || 0) + " times. Decide with the text you have, or state what you could not verify." };
+                   text: "This run already extended page text " + (SK.pageConts || 0) + " times. The model was asked once to answer with the text it has, but it kept asking for more of the page. Run the same request again, or check the source yourself." };
         }
         if (frm > 0) { SK.pageConts = (SK.pageConts || 0) + 1; }
         else { SK.pageReads = (SK.pageReads || 0) + 1; }
@@ -3448,12 +3480,23 @@ function applyOps(deck, ops, ctx) {
           });
         });
       };
-      return runCycle().then(function (parsed) {
+      // 0.9.365: internal rounds (lookups/reads/the forced answer) can resolve
+      // the run loop with the RAW /api/chat response - no .ok, so the caller
+      // re-parses; but values that bypass the main re-parse need this edge
+      // normalize (the raw shape rendered as "Shown as text" with the JSON
+      // wrapper in the reply box).
+      var normalizeRunResult = function (r) {
+        if (r && typeof r.ok === "boolean") return r;
+        var pN = tryParse(String((r && r.text) || ""));
+        if (pN.ok) return pN;
+        return { ok: false, text: String((r && r.text) || "") };
+      };
+      return runCycle().then(normalizeRunResult).then(function (parsed) {
         if (parsed && !parsed.ok && !String(parsed.text || "").trim() && !SK.emptyRunRetried) {
           SK.emptyRunRetried = true;
           dbg("run.emptyRetry", {});
           setStatus("Empty reply - running the same ask one more time…", "busy");
-          return runCycle();
+          return runCycle().then(normalizeRunResult);
         }
         return parsed;
       }).then(function (parsed) {

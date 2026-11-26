@@ -42,6 +42,49 @@
   exact layout Office honors, and docs gain the manual Trust Center +
   reg-add unblock for machines that installed older builds.
 
+## 0.9.365
+
+### Fixed
+- field report (DocKick chapter review in English + proper markdown): the run
+  burned its budget on lookups, page reads and paragraph reads, then the pane
+  ENDED THE RUN with the guard's canned line ("Full paragraph text was already
+  provided twice...") as the final chat answer - the model was never asked to
+  answer with the text it already had. Every internal budget that used to end
+  the run on its guard text (read_paragraph/read_slide >= 2, web_lookup >= 3,
+  read_page >= 4, page continuations >= 6) now fires ONE forced re-ask per run
+  ("...BUDGET: ... Do NOT reply with <intent> again. Answer the ORIGINAL USER
+  REQUEST now using ... the required JSON format rules apply again."); the
+  plain pane truth (why the run stopped, what to do next) only ships if the
+  model asks AGAIN anyway (SK.capFinalDone, reset next to the other per-run
+  counters). This matches the standing rule that model-driven loops never
+  dead-end silently.
+- the paragraph/slide read budget is 6 rounds per run (was 2 x 12 items): a
+  whole-document chapter review or a whole-deck check legitimately needs more
+  full text than the old 2-round budget allowed; still hard-capped, and the
+  forced answer round keeps a persistent asker bounded.
+- SK.pageConts is now reset at run start (all three panes): it was never
+  reset, so one run that used 6 page continuations silently blocked
+  continuations in EVERY later run of the session.
+- replies that follow internal rounds (lookups/reads/forced answer) could
+  resolve the run loop as the RAW /api/chat response (no .ok): DocKick then
+  rendered the reply under "Shown as text" with the {"kind":"reply",...} JSON
+  wrapper in the answer box (seen in the E2E for this wave). All three panes
+  normalize the run-loop value at the consumer edge
+  (normalizeRunResult: parsed-shaped in, parsed-shaped out) while the main
+  re-parse keeps its existing contract.
+
+### Verified
+- E2E in the simulator against a content-keyed scratch mock (fresh config on
+  a scratch port; live store untouched): DocKick read_paragraph cap -> 6 read
+  rounds -> forced round -> proper markdown answer ("Done." status, no raw
+  JSON, no canned line; side-channel: 8 asks, 6 FULL-PARAGRAPH-TEXT
+  injections, the forced ask carrying the READ BUDGET marker); the stubborn
+  variant (model keeps asking after the forced round) dead-stops on the
+  honest canned line; SlideKick read_slide cap and MailKick read_page cap (4
+  real example.com fetches) both end in the model's answer; the page-
+  continuation cap fires at 6 and answers after 7 PAGE-CONTENT slices of a
+  400 KB RFC page. node --check + the 36 server tests green.
+
 ## 0.9.364
 
 ### Fixed

@@ -185,7 +185,10 @@ MailKick keeps the REACTIVE lookup only: when drafting a reply needs fresh
 facts, the model answers `{"kind":"web_lookup"}` and the pane fetches and
 re-asks with citable results (the shared step list from Settings > Search).
 Unlike the other two add-ins, MailKick does not pre-search before every
-draft - a reply is anchored to the thread you are answering.
+draft - a reply is anchored to the thread you are answering. When a lookup
+or page-read budget runs out, MailKick asks the model once to answer with
+the results it already has instead of ending the run on a canned line
+(0.9.365).
 
 ## Shared features
 Same as the other two add-ins: Sessions (auto-saved, AI-named, resumable,
