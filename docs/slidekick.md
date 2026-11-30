@@ -354,6 +354,54 @@ plain-http mode (no certificate) it reports "insecure URL" errors for the
 exception, while Office itself accepts http://localhost (the default mode's
 design).
 
+## Offline / vendored Office.js (0.9.366)
+
+The taskpane HTML used to load Office.js from the Microsoft CDN
+(`appsforoffice.microsoft.com`), so with no internet the pane could not boot:
+it flagged "Office.js failed to load" and never applied the light/dark theme.
+Office.js is now **vendored next to every pane** and served by the local
+server, so the whole boot (and the theme detection, which reads the host theme
+straight from `Office.context.officeTheme`) works offline:
+
+- `office.js` - the OSF boot; every secondary file OSF fetches (the
+  `o15apptofilemappingtable.js` it pulls right after, the
+  `<host>-<platform>-16.00/16.01.js` host build for the running Office app and
+  the `<locale>/office_strings.js` locale file) resolves against that local
+  base path by the OSF loader's own design (scripts may only come from the
+  office.js origin).
+- vendored per pane: the boot + mapping table + the pane's own host builds
+  (`powerpoint/word/outlook` `-mac-16.00` and `-win32-16.01`) + `en-us` and
+  `nl-nl` strings, always under their exact CDN names. Files are pure library
+  JS (~6 MB per clone) and ship with the add-in deploy automatically.
+- the simulator keeps replacing any office.js script tag (vendored or legacy
+  CDN) with `sim.js`; if even the vendored copy is unavailable the pane boots
+  with the OS/browser theme and a neutral notice instead of an error. One
+  best-effort OSF telemetry beacon (`firstpartyapps` telemetryproxy) may still
+  be attempted offline - it fails silently and blocks nothing.
+
+Only the AI calls (OpenRouter/OpenAI/etc.) still need the internet - by
+design. **Refreshing the vendored snapshot** (Microsoft occasionally updates
+the evergreen library): while online,
+
+```bash
+BASE=https://appsforoffice.microsoft.com/lib/1/hosted
+cd officekick   # repeat for each pane: slidekick (powerpoint-*), wordkick (word-*), mailkick (outlook-*)
+for pane in slidekick wordkick mailkick; do
+  curl -o $pane/static/office.js "$BASE/office.js"
+  curl -o $pane/static/o15apptofilemappingtable.js "$BASE/o15apptofilemappingtable.js"
+  curl -o $pane/static/en-us/office_strings.js "$BASE/en-us/office_strings.js"
+  curl -o $pane/static/nl-nl/office_strings.js "$BASE/nl-nl/office_strings.js"
+done
+curl -o slidekick/static/powerpoint-mac-16.00.js   "$BASE/powerpoint-mac-16.00.js"
+curl -o slidekick/static/powerpoint-win32-16.01.js "$BASE/powerpoint-win32-16.01.js"
+curl -o wordkick/static/word-mac-16.00.js          "$BASE/word-mac-16.00.js"
+curl -o wordkick/static/word-win32-16.01.js        "$BASE/word-win32-16.01.js"
+curl -o mailkick/static/outlook-mac-16.00.js       "$BASE/outlook-mac-16.00.js"
+curl -o mailkick/static/outlook-win32-16.01.js     "$BASE/outlook-win32-16.01.js"
+```
+
+then run the tests (`python3 tests/test_slidekick_server.py`) and redeploy.
+
 ## Troubleshooting (PowerPoint)
 
 - **"Add-in Error / This add-in is no longer available" toast when opening a

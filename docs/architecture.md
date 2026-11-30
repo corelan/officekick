@@ -126,6 +126,11 @@ anchored to the thread).
 - **One server, many add-ins.** `core/server.py` serves each add-in's static
   tree plus one API surface. Connections/profiles are configured once and
   usable from every app.
+- **Offline pane boot.** Office.js is vendored into each add-in's static tree
+  (OSF boot + mapping table + per-host builds + locale strings, exact CDN
+  names); OSF resolves every secondary load from the vendored office.js base
+  path, so the pane boots and follows the host theme with no internet. Only
+  the AI calls need the network.
 - **One Deck interface per host.** `applyOps` + validation + index-shifting
   live in each pane; each Deck implementation (OfficeDeck/WordDeck/MailDeck/
   the simulator) exposes the same methods, so the browser simulator is an

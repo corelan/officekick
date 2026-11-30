@@ -42,6 +42,26 @@
   exact layout Office honors, and docs gain the manual Trust Center +
   reg-add unblock for machines that installed older builds.
 
+## 0.9.366
+
+### Fixed
+- offline boot: all three panes loaded Office.js straight from the Microsoft
+  CDN, so without internet the taskpane showed "Office.js failed to load.
+  Check the internet connection..." and bootOffice returned BEFORE the theme
+  was ever applied (the pane then kept a default look and did not follow the
+  Office light/dark theme). Office.js is now VENDORED next to each pane: the
+  OSF boot (office.js) + the o15apptofilemappingtable the boot pulls + the
+  host builds the boot requests (powerpoint/word/outlook -mac-16.00 and
+  -win32-16.01) + the en-us/nl-nl office_strings locales. The taskpane script
+  tags point at the local copy; OSF resolves every secondary load from the
+  office.js base path, so the whole boot runs off the local server with no
+  internet (AI calls still need network, as designed). The simulator strips
+  ANY office.js tag (vendored or legacy CDN); tests cover the vendored files
+  and the sim replacement. The no-office.js fallback path no longer hard-
+  errors: it follows the OS/browser theme and reports what is available.
+  How to refresh the vendored snapshot: docs/slidekick.md,
+  "Offline / vendored Office.js".
+
 ## 0.9.365
 
 ### Fixed

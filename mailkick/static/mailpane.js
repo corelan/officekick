@@ -5545,7 +5545,12 @@ function applyOps(deck, ops, ctx) {
     if (typeof Office === "undefined") {
       badge.style.display = "";
       badge.textContent = "NO OFFICE.JS";
-      setStatus("Office.js failed to load. Check the internet connection, then reopen the pane.", "error");
+      // 0.9.366: offline-tolerant boot - the office.js boot file is vendored
+      // next to the pane, so this only happens when even that copy is gone;
+      // the panel still loads and follows the OS/browser theme, only the
+      // host-API driven features (and AI asks) need Office.js
+      applyTheme();
+      setStatus("Office.js not available (offline?). The panel stays readable; reconnect and reopen the pane for AI features.", "");
       return;
     }
     Office.onReady(function (info) {

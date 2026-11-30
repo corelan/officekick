@@ -34,7 +34,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 APP = "OfficeKick"
-VERSION = "0.9.365"
+VERSION = "0.9.366"
 
 # --------------------------------------------------------------------------- #
 # Self-restart: the server watches for <cfg dir>/restart.flag. Whatever writes
@@ -2951,12 +2951,15 @@ class SlideKickHandler(BaseHTTPRequestHandler):
             ".json": "application/json; charset=utf-8",
         }.get(suffix, "application/octet-stream")
         if target.name == "simulator.html":
-            # simulator = taskpane markup with sim.js instead of Office.js CDN;
-            # generated from taskpane.html so the two never drift apart
+            # simulator = taskpane markup with sim.js instead of Office.js;
+            # generated from taskpane.html so the two never drift apart.
+            # 0.9.366: office.js is vendored locally (offline boot), so strip
+            # ANY office.js script tag (vendored or the legacy CDN form).
             src = (target.parent / "taskpane.html").read_text(encoding="utf-8")
-            src = src.replace(
-                '<script src="https://appsforoffice.microsoft.com/lib/1/hosted/office.js"></script>',
+            src = re.sub(
+                r'<script src="[^"]*office\.js[^"]*"></script>',
                 '<script src="sim.js"></script>',
+                src,
             )
             src = src.replace("<title>SlideKick</title>",
                               "<title>SlideKick - simulator</title>")
