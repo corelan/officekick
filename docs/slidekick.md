@@ -370,9 +370,16 @@ straight from `Office.context.officeTheme`) works offline:
   base path by the OSF loader's own design (scripts may only come from the
   office.js origin).
 - vendored per pane: the boot + mapping table + the pane's own host builds
-  (`powerpoint/word/outlook` `-mac-16.00` and `-win32-16.01`) + `en-us` and
-  `nl-nl` strings, always under their exact CDN names. Files are pure library
-  JS (~6 MB per clone) and ship with the add-in deploy automatically.
+  (`powerpoint/word/outlook` `-mac-16.00`, `-win32-16.01` and, for Outlook,
+  `-win32-16.02` plus New Outlook's `-web-16.01` and `-ios-16.00` tokens)
+  + `en-us` and `nl-nl` strings, always under their exact CDN names. Files
+  are pure library JS (~6 MB per clone) and ship with the add-in deploy
+  automatically. The OSF boot picks the host build by the `_host_Info`
+  parameter the running Office app passes: classic macOS PowerPoint/Word/
+  Outlook report `Mac`, Windows `Win32` (Outlook wants 16.02), and New
+  Outlook's Hx runtime reports `Web` (16.01) / `Ios` (16.00) - a missing
+  build for the token the host passes 404s silently and the pane stalls
+  before `Office.onReady` (the MailKick "starting..." hang of 0.9.366).
 - the simulator keeps replacing any office.js script tag (vendored or legacy
   CDN) with `sim.js`; if even the vendored copy is unavailable the pane boots
   with the OS/browser theme and a neutral notice instead of an error. One
@@ -398,6 +405,9 @@ curl -o wordkick/static/word-mac-16.00.js          "$BASE/word-mac-16.00.js"
 curl -o wordkick/static/word-win32-16.01.js        "$BASE/word-win32-16.01.js"
 curl -o mailkick/static/outlook-mac-16.00.js       "$BASE/outlook-mac-16.00.js"
 curl -o mailkick/static/outlook-win32-16.01.js     "$BASE/outlook-win32-16.01.js"
+curl -o mailkick/static/outlook-win32-16.02.js     "$BASE/outlook-win32-16.02.js"
+curl -o mailkick/static/outlook-web-16.01.js       "$BASE/outlook-web-16.01.js"
+curl -o mailkick/static/outlook-ios-16.00.js       "$BASE/outlook-ios-16.00.js"
 ```
 
 then run the tests (`python3 tests/test_slidekick_server.py`) and redeploy.

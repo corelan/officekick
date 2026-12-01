@@ -42,6 +42,23 @@
   exact layout Office honors, and docs gain the manual Trust Center +
   reg-add unblock for machines that installed older builds.
 
+## 0.9.367
+
+### Fixed
+- MailKick in New Outlook hung on "starting...": the vendored OSF boot only
+  shipped the outlook-mac-16.00 and outlook-win32-16.01 host builds, but New
+  Outlook's Hx runtime reports a different platform token (Outlook$Web$16.01
+  / Outlook$Ios$16.00) and the OSF map for classic Windows Outlook wants
+  outlook-win32-16.02 - each missing build 404ed, the OSF boot died before
+  Office.onReady could resolve, and the pane kept its initial "starting..."
+  statusbar (SlideKick kept working because classic PowerPoint reports
+  Powerpoint$Mac$16.01, and powerpoint-mac-16.00 was vendored). Vendored now:
+  outlook-web-16.01, outlook-ios-16.00 and outlook-win32-16.02 (fetch recipe
+  in docs/slidekick.md). Before 0.9.366 the boot loaded office.js from the
+  Microsoft CDN, which ships every host build - that is why New Outlook
+  worked until the offline-boot wave. Verified: all five Outlook host builds
+  answer with real bytes on 8765 (http) and 8766 (https).
+
 ## 0.9.366
 
 ### Fixed
