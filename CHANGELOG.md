@@ -42,6 +42,28 @@
   exact layout Office honors, and docs gain the manual Trust Center +
   reg-add unblock for machines that installed older builds.
 
+## 0.9.368
+
+### Fixed
+- the ACTUAL kill point of the New Outlook "starting..." hang: after 0.9.366
+  the OSF boot resolves every secondary file against the vendored base path,
+  and the OUTLOOK host build pulls its OWN locale strings file -
+  `<locale>/outlook_strings.js` - which was never vendored (Word/PowerPoint
+  host builds have no such sibling - verified 404 on the Microsoft CDN). The
+  live New Outlook request chain stalled there (outlook_strings 404, OSF
+  boot died before Office.onReady) no matter which host build was present;
+  0.9.367's extra host builds (outlook-web-16.01 / -ios-16.00 /
+  -win32-16.02) stay correct for the other surfaces, but the real New
+  Outlook mac token is `Outlook$Mac$16.00$en-GB` (verified from the live
+  access log) which resolves outlook-mac-16.00. Vendored now:
+  en-us + nl-nl/outlook_strings.js and telemetry/oteljs_agave.js
+  (post-boot OSF telemetry sink, non-blocking 404). VERIFIED on the machine
+  with debug logging on: the New Outlook WebKit pane now runs the FULL
+  chain - taskpane/office.js/outlook-mac-16.00/mailpane/office_strings/
+  outlook_strings all 200 - and then the pane's own /api/sessions,
+  /api/config and /api/update-check calls; the pane loads. Fetch recipe in
+  docs/slidekick.md updated.
+
 ## 0.9.367
 
 ### Fixed

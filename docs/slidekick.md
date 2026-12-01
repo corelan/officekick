@@ -408,6 +408,9 @@ curl -o mailkick/static/outlook-win32-16.01.js     "$BASE/outlook-win32-16.01.js
 curl -o mailkick/static/outlook-win32-16.02.js     "$BASE/outlook-win32-16.02.js"
 curl -o mailkick/static/outlook-web-16.01.js       "$BASE/outlook-web-16.01.js"
 curl -o mailkick/static/outlook-ios-16.00.js       "$BASE/outlook-ios-16.00.js"
+curl -o mailkick/static/en-us/outlook_strings.js   "$BASE/en-us/outlook_strings.js"
+curl -o mailkick/static/nl-nl/outlook_strings.js   "$BASE/nl-nl/outlook_strings.js"
+curl -o mailkick/static/telemetry/oteljs_agave.js  "$BASE/telemetry/oteljs_agave.js"
 ```
 
 then run the tests (`python3 tests/test_slidekick_server.py`) and redeploy.
