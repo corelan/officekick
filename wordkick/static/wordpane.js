@@ -2191,6 +2191,15 @@ var nw = $("sess-new");
     // 0.9.301: [L2]..[L9] item prefixes become real list indentation
     // (level writes run AFTER the text/style sync; failures degrade to a
     // visible note on the action row and can never lose the text).
+    // 0.9.369: insert the FIRST item on the anchor, then keep appending
+    // "After" the PREVIOUSLY INSERTED paragraph (the rewriteDoc /
+    // _insertBlockAfter pattern). A repeated insertParagraph on the SAME
+    // body cursor / selection / anchor range re-targets the stationary
+    // anchor for every queue entry, so real Word ordered multi-item
+    // inserts BOTTOM-UP (each later insert landed between the anchor and
+    // the earlier ones) - the dockick "inserted the content bottom up"
+    // report. The simulator never saw this: its deck stub appends in
+    // array order and never runs these Word.js insert paths.
     var self = this;
     return this.run("insertParagraphs", function (ctx) {
       var body = ctx.document.body;
@@ -2208,8 +2217,12 @@ var nw = $("sess-new");
       };
       var lvlQueue = [];   // {p: paragraph proxy, lv: 0-based level}
       if (place === "end") {
+        var lastEnd = null;
         parsed.forEach(function (it) {
-          var p = body.insertParagraph(it.text, "End");
+          var p = lastEnd
+            ? lastEnd.insertParagraph(it.text, "After")
+            : body.insertParagraph(it.text, "End");
+          lastEnd = p;
           setWordStyle(p, mkStyle(it));
           if (it.markered) lvlQueue.push({ p: p, lv: it.lv });
         });
@@ -2219,8 +2232,12 @@ var nw = $("sess-new");
       }
       if (place === "cursor") {
         var sel = ctx.document.getSelection();
+        var lastCur = null;
         parsed.forEach(function (it) {
-          var p = sel.insertParagraph(it.text, "After");
+          var p = lastCur
+            ? lastCur.insertParagraph(it.text, "After")
+            : sel.insertParagraph(it.text, "After");
+          lastCur = p;
           setWordStyle(p, mkStyle(it));
           if (it.markered) lvlQueue.push({ p: p, lv: it.lv });
         });
@@ -2235,8 +2252,12 @@ var nw = $("sess-new");
         var how = match ? "after the paragraph containing '" + place.slice(0, 60) + "'"
                         : "anchor '" + place.slice(0, 60) + "' not found - end of document";
         if (!match) {
+          var lastMiss = null;
           parsed.forEach(function (it2) {
-            var p2 = body.insertParagraph(it2.text, "End");
+            var p2 = lastMiss
+              ? lastMiss.insertParagraph(it2.text, "After")
+              : body.insertParagraph(it2.text, "End");
+            lastMiss = p2;
             setWordStyle(p2, mkStyle(it2));
             if (it2.markered) lvlQueue.push({ p: p2, lv: it2.lv });
           });
@@ -2246,8 +2267,12 @@ var nw = $("sess-new");
         }
         return _wholeParaRange(ctx, match).then(function (pr) {
           var paraRange = pr || match;
+          var lastHit = null;
           parsed.forEach(function (it3) {
-            var p3 = paraRange.insertParagraph(it3.text, "After");
+            var p3 = lastHit
+              ? lastHit.insertParagraph(it3.text, "After")
+              : paraRange.insertParagraph(it3.text, "After");
+            lastHit = p3;
             setWordStyle(p3, mkStyle(it3));
             if (it3.markered) lvlQueue.push({ p: p3, lv: it3.lv });
           });

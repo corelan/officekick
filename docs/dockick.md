@@ -61,7 +61,7 @@ disappear, so the installer defaults to list-mode.
 
 | Action | What it does | Default policy |
 |---|---|---|
-| insert paragraphs | adds styled paragraphs at the end (Title / Heading 1-3 / Quote / List Paragraph / Normal) | auto |
+| insert paragraphs | adds styled paragraphs (Title / Heading 1-3 / Quote / List Paragraph / Normal) at the end, at the caret or after an anchor; multiple items keep their proposed order - each lands after the previously inserted one | auto |
 
 Sub-bullets: prefix an item's text with [L2] (up to [L9] for deeper indentation) and the pane makes it a real list item at that level; the outline shows existing list items the same way ([L2] markers, no marker = normal text).
 | edit paragraph | replaces one paragraph's text, keeping its style | auto |

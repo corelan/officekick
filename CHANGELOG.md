@@ -42,6 +42,25 @@
   exact layout Office honors, and docs gain the manual Trust Center +
   reg-add unblock for machines that installed older builds.
 
+## 0.9.369
+
+### Fixed
+- dockick field report: a multi-paragraph insert_paragraphs landed in real
+  Word BOTTOM-UP (the " hiding file extensions" hardening answer arrived
+  reversed). Cause: insertParagraphs repeated the SAME insert target for
+  every item - body.insertParagraph(_, "End") / sel.insertParagraph(_, "After")
+  / anchor insertParagraph(_, "After") on one stationary range - and real
+  Word queues each later insert relative to the UNCHANGED anchor, so every
+  subsequent paragraph landed between the anchor and the earlier ones.
+  Fix: insert the first item on the anchor, then chain "After" onto the
+  PREVIOUSLY INSERTED paragraph (the rewriteDoc/_insertBlockAfter pattern
+  the file already used everywhere else). Same fix for the end, cursor,
+  anchor-hit and anchor-miss branches; list-level writes keep the same
+  proxies. The simulator never saw this: its Word stub appends in array
+  order and does not run the real Word.js insert paths, so the E2E was
+  green while real Word reversed (verify ordering in real Word, not the
+  sim, when touching multi-item insert ops).
+
 ## 0.9.368
 
 ### Fixed
