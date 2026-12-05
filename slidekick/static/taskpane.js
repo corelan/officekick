@@ -1093,7 +1093,21 @@
   // to low-effort font tweaks; this brief forces a theme, original layouts
   // per role, image treatments (backgrounds, cut-out shapes, overlays) and
   // op-count minimums so the result reads as a redesign.
-  var MAKEOVER_RE = /\b(make\s*over|makeover|reskin|restyle|redesign|re-?style|new (design|theme|look)|design (the|this) (deck|whole)|modern|professional|clean up the design|fresh look)\b/i;
+  // 0.9.370: three-part match (shared shape with DocKick's WMO_* matchers).
+  // The OLD matcher had bare 'modern|professional|fresh look' - any ask
+  // containing those words (a deck review asking about professional wording)
+  // got the MAKE-OVER brief injected AND routed to the full redesign.
+  // HARD = explicit design verbs/phrases, always matches. SOFT = design
+  // adjectives only when tied to an appearance noun. An analysis/review ask
+  // never matches on SOFT.
+  var MAKEOVER_RE = /\b(make\s*-?\s*over|makeover|redesign\w*|re-?styl\w*|renovat\w*|modernis\w*|freshen\w*|rework\w*|redo\b|reskin\w*|new (design|theme|look)|full (re)?design|design (the|this) (deck|whole|presentation|slides?)|design (of|for) (the|this)|clean up (the|this|its|your) (design|look|style|theme))\b/i;
+  var MAKEOVER_SOFT_RE = /\b(fresh|new|modern|professional|creative) (look|design|style|theme|appearance)\b|\bmake (it|this|that|them|the|my)\b.{0,24}\b(modern|professional|fresh|creative|new)\b/i;
+  var MAKEOVER_GUARD_RE = /\b(review|revise|analy[zs]\w+|assess|audit|check\b|verif\w*|proof-?read|critique|criticism|feedback|opinion|explain|summar\w*|answer|elaborate|what\b|how\b|why\b|which\b|tell me|list\b|wording|paragraph\w*|chapter\w*|sentence\w*|spelling|grammar|punctuation|writ\w+|phras\w+)\b/i;
+  var skMakeoverAsk = function (instruction) {
+    var s = String(instruction || "");
+    return MAKEOVER_RE.test(s) ||
+      (MAKEOVER_SOFT_RE.test(s) && !MAKEOVER_GUARD_RE.test(s));
+  };
   var MAKEOVER_BRIEF = [
     "",
     "MAKE-OVER MODE - invent a DESIGN, do not decorate.",
@@ -5161,7 +5175,7 @@ OfficeDeck.prototype.setNotes = function (i, text) {
       if (!(SK.cfg && SK.cfg.generateNotes)) sys += "\n" + NOTES_OFF_RULE;
       if (ctx && ctx.canDelete === false) sys += "\n" + DELETE_RULE;
       sys += "\n" + CLARIFY_RULE;
-      if (MAKEOVER_RE.test(instruction)) sys += "\n" + MAKEOVER_BRIEF;
+      if (skMakeoverAsk(instruction)) sys += "\n" + MAKEOVER_BRIEF;
       var user = (ctx ? formatContext(ctx) : "(no deck context requested)") + "\n\nUSER REQUEST:\n" + instruction;
       if (SK.clarifyAnswer && SK.clarifyAnswer.expect === instruction) {
         user += "\n\nCLARIFICATION: you asked the user: \"" + SK.clarifyAnswer.q + "\". The user chose: " + SK.clarifyAnswer.a +
@@ -5484,7 +5498,7 @@ OfficeDeck.prototype.setNotes = function (i, text) {
       // AI-talks-to-AI make-over: a design-director round invents the concept
       // (no ops), then builder rounds translate it into ops chunk by chunk so
       // a full-deck redesign can never silently stop after slide N.
-      var fullMo = MAKEOVER_RE.test(instruction) &&
+      var fullMo = skMakeoverAsk(instruction) &&
         !/\bslides?\s*\d+\b/i.test(instruction) &&
         !!(ctx && ctx.slides && ctx.slides.length);
       var moConcept = "";

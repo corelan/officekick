@@ -82,6 +82,10 @@ Sub-bullets: prefix an item's text with [L2] (up to [L9] for deeper indentation)
 | create table of contents | inserts a REAL TOC field (heading levels 1-3) at the end of the document | auto |
 | reply | conversational answer - never touches the document | n/a |
 
+### Document make-over
+
+When your ask is an explicit design command ("make over this document", "redo the whole document in a modern style", "give the document a fresh look"), DocKick runs an orchestrated make-over: an AI director invents a strategy for THIS document, three builder passes turn it into Word ops (structure, style, extras) and a review round tops up what is missing before the usual validation + approval gate. Triggering is explicit (0.9.370): review, wording and research questions ("review the chapters", "is the wording professional?", "do research and tell me which topics are missing") answer normally and are never rebuilt - even when they mention words like professional or modern. If a make-over was requested, everything it proposes still passes the normal approval gate.
+
 Change these in **Settings** like in SlideKick (auto / confirm / deny per
 action, Select all on the preview, per-run auto-apply, the global
 "Auto apply approved actions" option, "don't ask again this session",

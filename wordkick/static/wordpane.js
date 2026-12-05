@@ -5358,8 +5358,19 @@ function applyOps(deck, ops, ctx) {
       // Word ops (structure -> style -> extras), a review round tops up
       // anything missed, then the usual validation + gate take over.
       // ------------------------------------------------------------------
-      var WMAKEOVER_RE = /\b(make\s*over|makeover|redesign|re-?style|restyle|new (design|theme|look)|full design|design (the|this) (document|doc|word|whole)|modern|professional|fresh look|creative)\b/i;
-      var wmoWanted = WMAKEOVER_RE.test(instruction || "") &&
+      // 0.9.370 three-part intent match (the 0.9.369 field report: the OLD
+      // matcher had bare 'modern|professional|creative|fresh look' so ANY ask
+      // containing 'professional' - e.g. a chapter review asking whether the
+      // wording is professional - hijacked the whole run into the full
+      // make-over pipeline). HARD = explicit design verbs/phrases, always
+      // routes. SOFT = design adjectives ONLY when tied to an appearance
+      // noun ("modern look"). An analysis/review ask never routes on SOFT
+      // (the model can still propose ops through the normal path).
+      var WMO_HARD_RE = /\b(make\s*-?\s*over|makeover|redesign\w*|re-?styl\w*|renovat\w*|modernis\w*|freshen\w*|rework\w*|redo\b|reskin\w*|new (design|theme|look)|full (re)?design|design (the|this) (document|doc|word|whole)|design (of|for) (the|this))\b/i;
+      var WMO_SOFT_RE = /\b(fresh|new|modern|professional|creative) (look|design|style|theme|appearance)\b|\bmake (it|this|that|them|the|my)\b.{0,24}\b(modern|professional|fresh|creative|new)\b/i;
+      var WMO_GUARD_RE = /\b(review|revise|analy[zs]\w+|assess|audit|check\b|verif\w*|proof-?read|critique|criticism|feedback|opinion|explain|summar\w*|answer|elaborate|what\b|how\b|why\b|which\b|tell me|list\b|wording|paragraph\w*|chapter\w*|sentence\w*|spelling|grammar|punctuation|writ\w+|phras\w+)\b/i;
+      var wmoWanted = (WMO_HARD_RE.test(instruction || "") ||
+        (WMO_SOFT_RE.test(instruction || "") && !WMO_GUARD_RE.test(instruction || ""))) &&
         !!(ctx && ctx.paragraphs && ctx.paragraphs.length > 1);
       if (wmoWanted) {
         return wordMakeOverFlow().then(function (mr) { return mr; }, function (eMo) {

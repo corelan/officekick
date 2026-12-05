@@ -160,7 +160,11 @@ shape in the outline, including textboxes and the shapes created by
 
 For "give this deck a makeover", "redesign slides 3-8", "make it modern and
 professional" - SlideKick now instructs the model to work like a design system,
-not a font changer:
+not a font changer. Triggering is explicit (0.9.370): design COMMANDS (make
+over, redesign, restyle, "make it modern and professional", "give this deck a
+fresh look") route to the orchestrated make-over; review/wording questions
+("is my deck professional?", "review the chapters") answer normally and are
+never rebuilt:
 
 - one **coherent system**: palette (2-3 colors + accent), type scale, spacing
   grid, consistent title/body anchors

@@ -42,6 +42,29 @@
   exact layout Office honors, and docs gain the manual Trust Center +
   reg-add unblock for machines that installed older builds.
 
+## 0.9.370
+
+### Fixed
+- field report: a research/plan ask - "this is a professional hardening
+  document ... tell me what major topics would need to be added. I'm not
+  asking you to change formatting or content, but to present a plan / list
+  of topics" - was HIJACKED into the full document make-over pipeline
+  (director + builder passes) purely because the ask contained the word
+  "professional". DocKick's WMAKEOVER_RE and SlideKick's MAKEOVER_RE listed
+  bare adjectives (modern | professional | creative | fresh look) as
+  triggers; SlideKick additionally injected the MAKE-OVER brief into any
+  such ask's system prompt. Both panes now use the same three-part intent
+  match: HARD explicit design verbs/phrases (make over, makeover, redesign,
+  restyle, renovate, modernize, rework, redo, reskin, "new design/look/
+  theme", "design the doc/deck", "clean up the design") always route; SOFT
+  adjectives route only when tied to an appearance noun ("modern look") or
+  a make-phrase ("make it modern") AND the ask carries no analysis/content
+  signal (review, check, explain, tell me, wording, chapter, paragraph,
+  spelling...). Router harness: 16 cases - every stored field ask (incl.
+  this one) routes FALSE, every documented trigger example routes TRUE;
+  37/37 server tests. docs/slidekick.md + docs/dockick.md describe the
+  trigger rule.
+
 ## 0.9.369
 
 ### Fixed
