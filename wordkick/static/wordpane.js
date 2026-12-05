@@ -1062,7 +1062,7 @@
     'Also tolerated (legacy, ignored): {"kind":"slide_ops","ops":[...]} - treat it as doc_ops.',
     "",
     "Allowed op types:",
-    '- {"type":"insert_paragraphs","items":[{"text":"...","style":"normal|title|heading1|heading2|heading3|quote|listParagraph"}],"place":"cursor | end | an anchor text"} (same placement as insert_image; default end; anchor places are what you want for placeholders; an item text prefixed with [L2]..[L9] becomes a real list item at that indent, deepest [L9], [L1] = a top-level bullet)',
+    '- {"type":"insert_paragraphs","items":[{"text":"...","style":"normal|title|heading1|heading2|heading3|quote|listParagraph"}],"place":"cursor | end | an anchor text"} (same placement as insert_image; default end; anchor places are what you want for placeholders - NEVER anchor on a [TOC] line, anchor on the real section paragraph; an item text prefixed with [L2]..[L9] becomes a real list item at that indent, deepest [L9], [L1] = a top-level bullet)',
     '- {"type":"move_text","find":"existing text","until":"last paragraph text","place":"anchor text"} (CUT one or more consecutive paragraphs - from the one containing find through the one containing until, or when using "count":N the N paragraphs from find - and paste right after the anchor; preserves styles)',
     '- {"type":"copy_text","find":"existing text","until":"last paragraph text or omit","place":"anchor text"} (a paste-COPY: same as move_text but the original block stays put)',
     '- {"type":"move_image","image":N,"place":"anchor text or end"} (relocate the Nth inline picture; image paragraphs are marked [image xN] in the outline)',
@@ -1087,6 +1087,8 @@
     '- {"type":"set_track_changes","on":true|false} (turns the DOCUMENT\'s Track Changes mode on/off - the Review-tab toggle; use when the user asks to start/stop tracking; turning it off does NOT remove existing revisions - offer accept_changes for those; the pane\'s separate "AI edits as tracked changes" lives in Settings). When you OFFER a track-changes variant in a clarify round and the user PICKS it, your FIRST op must be {"type":"set_track_changes","on":true} before the edit ops - do not rely on the pane setting',
     "",
     "- LIST INDENTATION (writable [L] markers): the outline shows list items as \"[L2] text\" - no marker = a normal paragraph or top-level bullet. WRITABLE: prefix an item's text with [L2] (second level) up to [L9] (deepest, 9 indent levels) in insert_paragraphs / rewrite_doc - the pane turns it into a real list item with that indentation. Never write [L...] markers anywhere else (not in find values).\n",
+    "- TABLE OF CONTENTS ([TOC] paragraphs): outline paragraphs prefixed [TOC] are the Table-of-Contents FIELD, not body content (they regenerate; their trailing number is a PAGE number). Never quote them as document content, never use their text as a find or place anchor, and never insert after them. Section headings appear in the outline WITHOUT their auto-number (the 6.5.5 heading reads just \"Exception(s)\") - anchor on the real paragraph.\n",
+    "",
     "- STYLES AND SIZES (document typography law): RUNNING TEXT (the body of an essay, article, report or letter) is ALWAYS style \"normal\". Use \"title\" for AT MOST ONE document title paragraph, \"heading1\" for section titles, \"heading2\" for subsections. Emphasis inside body text = bold/italic, never a larger size. If you set font.size, keep it near the document's existing scale (body typically 10-14pt, Title at most 28pt) - never upscale running text.",
     "",
     "Rules:",
@@ -2032,7 +2034,10 @@ var nw = $("sess-new");
   WordDeck.prototype.getContext = function (opts) {
     opts = opts || {};
     var self = this;
-    return this.run("getContext", function (ctx) {
+    // 0.9.371: the [TOC] marker scan runs in an ISOLATED Word.run alongside
+    // this read (styleBuiltIn toc1..toc9) and is merged into the outline -
+    // a failed scan (old builds) costs one wasted call and no markers.
+    var main = this.run("getContext", function (ctx) {
       var body = ctx.document.body;
       var paras = body.paragraphs;
       paras.load("text, style, isListItem, inlinePictures/items");   // 0.9.226: image markers in the outline
@@ -2136,6 +2141,15 @@ var nw = $("sess-new");
         });
       });
     });
+    // 0.9.371: bake [TOC] prefixes like the [L2]/[image xN] markers - the
+    // model must never treat a Table-of-Contents field line as body content
+    return Promise.all([main, self._tocParagraphIndexes()]).then(function (r) {
+      var data = r[0], tocIdx = r[1] || {};
+      (data.paragraphs || []).forEach(function (p) {
+        if (tocIdx[p.idx] || /^toc\b/i.test(String(p.style || ""))) p.text = "[TOC] " + p.text;
+      });
+      return data;
+    });
   };
 
   // 0.9.355: COMPLETE text of specific 1-based paragraphs (read_paragraph) -
@@ -2144,7 +2158,9 @@ var nw = $("sess-new");
   // Items are read AFTER load+sync per the field lesson, never getItemAt.
   WordDeck.prototype.readParagraphs = function (idxs) {
     var self = this;
-    return this.run("readParagraphs", function (ctx) {
+    // 0.9.371: full reads get the [TOC] marker from the isolated scan too -
+    // a model told to read 'paragraphs 78-83' must SEE that they are TOC lines
+    var main = this.run("readParagraphs", function (ctx) {
       var paras = ctx.document.body.paragraphs;
       // 0.9.360: full reads are STRUCTURE-AWARE like the outline - a full
       // read without the [L2] markers would invite the model to rebuild a
@@ -2182,6 +2198,16 @@ var nw = $("sess-new");
         });
       });
     });
+    return Promise.all([main, self._tocParagraphIndexes()]).then(function (r) {
+      var lines2 = String(r[0] || ""), tocIdx = r[1] || {};
+      if (!lines2) return lines2;
+      // 0.9.371: prefix the [TOC] marker on full-read lines the same way the
+      // outline does (PARAGRAPH N -> 1-based; scan indexes are 0-based)
+      return lines2.split("\n").map(function (ln) {
+        var m = /^PARAGRAPH (\d+) /.exec(ln);
+        return (m && tocIdx[Number(m[1]) - 1]) ? "[TOC] " + ln : ln;
+      }).join("\n");
+    });
   };
 
   WordDeck.prototype.insertParagraphs = function (op) {
@@ -2200,14 +2226,34 @@ var nw = $("sess-new");
     // the earlier ones) - the dockick "inserted the content bottom up"
     // report. The simulator never saw this: its deck stub appends in
     // array order and never runs these Word.js insert paths.
+    // 0.9.371 TOC-ANCHOR field report ("Applied with 2 error(s)",
+    // insert 15 after '6.5.5 Exception(s) 24' = a Table-of-Contents
+    // outline line): Word Find matches the search's SPACES against the
+    // entry's TABS, so the anchor hit the TOC field, and the ONE
+    // whole-batch sync died on item 3 - Word.js keeps requests that
+    // already ran, so landed items 1-2 stayed in the document AND the
+    // pane's once-retry landed them AGAIN (duplicated block inside the
+    // TOC), while items 3-15 were never inserted. Two fixes:
+    //   - ONE SYNC PER ITEM: every landing is observed; a failed item
+    //     closes the batch (a failed sync poisons the context) and the op
+    //     RESOLVES with an honest "inserted k of N" note - it never
+    //     rejects mid-batch, so the once-retry can never replay landed
+    //     paragraphs again. Only a first-item failure rethrows (nothing
+    //     landed -> retry-safe).
+    //   - TOC GUARD on anchor resolution: search hits inside toc-styled
+    //     paragraphs (styleBuiltIn toc1..toc9, scanned in an ISOLATED
+    //     Word.run so an unsupported-property load can never poison the
+    //     op context) are skipped; a TOC-only match falls back to "end of
+    //     document" with a visible note. All search hits are kept, so a
+    //     later real-section hit is used when one exists.
     var self = this;
     return this.run("insertParagraphs", function (ctx) {
       var body = ctx.document.body;
       var items = op.items || [];
-      var place = (typeof op.place === "string" && op.place.trim()) ? op.place.trim() : "end";
+      var place = normAnchorText(op.place);   // single-line printable; "cursor"/"end" survive
       var parsed = [];
       items.forEach(function (it) {
-        var pl = parseListMarkers([String(it.text == null ? "" : it.text)]);
+        var pl = parseListMarkers([String(it.text == null ? "" : stripTocPrefix(it.text))]);
         parsed.push({ text: pl.lines[0], style: it.style, lv: pl.levels[0] || 0, markered: pl.any });
       });
       var mkStyle = function (it) {
@@ -2216,68 +2262,90 @@ var nw = $("sess-new");
         return it.markered ? wordBulletToken(it.lv) : styleNameOf(it.style);
       };
       var lvlQueue = [];   // {p: paragraph proxy, lv: 0-based level}
+      if (!parsed.length) {
+        return Promise.resolve({ ok: true, how: "no paragraphs to insert" });
+      }
+      var total = parsed.length;
+      // 0.9.371: one sync per item. `first(ix)` queues the item's very
+      // first insertParagraph (body End / selection / resolved anchor
+      // range); items after that chain "After" the previously inserted
+      // paragraph proxy (0.9.369 order law). A failed item sync poisons
+      // the context - remaining items are SKIPPED, counted in the note.
+      var seqInsert = function (first) {
+        var landed = 0, closed = "", lastErr = "", lastPara = null;
+        var seq = Promise.resolve();
+        parsed.forEach(function (it, ix) {
+          seq = seq.then(function () {
+            if (closed) return;
+            if (SK.runCancelled) { closed = "cancelled after " + landed + " paragraph(s)"; return; }
+            var p = lastPara
+              ? lastPara.insertParagraph(it.text, "After")
+              : first(ix);
+            lastPara = p;
+            setWordStyle(p, mkStyle(it));
+            if (it.markered) lvlQueue.push({ p: p, lv: it.lv });
+            return ctx.sync().then(function () {
+              landed++;
+            }, function (eS) {
+              lastErr = "item " + (ix + 1) + ": " + String((eS && eS.message) || eS || "").slice(0, 140);
+              if (!landed) throw eS;   // nothing landed - real failure (the once-retry may replay it)
+            });
+          });
+        });
+        return seq.then(function () {
+          return { landed: landed, closed: closed, err: lastErr };
+        });
+      };
+      var finish = function (how, r) {
+        return self._applyListLevels(ctx, lvlQueue, how).then(function (lev) {
+          var how2 = (lev && lev.how) || how;
+          if (r.err && r.landed) {
+            return { ok: false, how: how2 + " - inserted " + r.landed + " of " + total +
+              " paragraph(s), the rest failed (" + r.err + ")" };
+          }
+          if (r.closed) {
+            return { ok: r.landed >= total, how: how2 + " - " + r.closed };
+          }
+          return { ok: true, how: how2 };
+        });
+      };
+      var insertAtEnd = function (how) {
+        return seqInsert(function () { return body.insertParagraph(parsed[0].text, "End"); })
+          .then(function (r) { return finish(how, r); });
+      };
       if (place === "end") {
-        var lastEnd = null;
-        parsed.forEach(function (it) {
-          var p = lastEnd
-            ? lastEnd.insertParagraph(it.text, "After")
-            : body.insertParagraph(it.text, "End");
-          lastEnd = p;
-          setWordStyle(p, mkStyle(it));
-          if (it.markered) lvlQueue.push({ p: p, lv: it.lv });
-        });
-        return ctx.sync().then(function () {
-          return self._applyListLevels(ctx, lvlQueue, "end of document");
-        });
+        return insertAtEnd("end of document");
       }
       if (place === "cursor") {
         var sel = ctx.document.getSelection();
-        var lastCur = null;
-        parsed.forEach(function (it) {
-          var p = lastCur
-            ? lastCur.insertParagraph(it.text, "After")
-            : sel.insertParagraph(it.text, "After");
-          lastCur = p;
-          setWordStyle(p, mkStyle(it));
-          if (it.markered) lvlQueue.push({ p: p, lv: it.lv });
-        });
-        return ctx.sync().then(function () {
-          return self._applyListLevels(ctx, lvlQueue, "at caret/selection");
-        });
+        return seqInsert(function () { return sel.insertParagraph(parsed[0].text, "After"); })
+          .then(function (r) { return finish("at caret/selection", r); });
       }
-      var rs = body.search(place);
-      rs.load("items");
-      return ctx.sync().then(function () {
-        var match = rs && rs.items && rs.items[0];
-        var how = match ? "after the paragraph containing '" + place.slice(0, 60) + "'"
-                        : "anchor '" + place.slice(0, 60) + "' not found - end of document";
-        if (!match) {
-          var lastMiss = null;
-          parsed.forEach(function (it2) {
-            var p2 = lastMiss
-              ? lastMiss.insertParagraph(it2.text, "After")
-              : body.insertParagraph(it2.text, "End");
-            lastMiss = p2;
-            setWordStyle(p2, mkStyle(it2));
-            if (it2.markered) lvlQueue.push({ p: p2, lv: it2.lv });
-          });
-          return ctx.sync().then(function () {
-            return self._applyListLevels(ctx, lvlQueue, how);
-          });
-        }
-        return _wholeParaRange(ctx, match).then(function (pr) {
-          var paraRange = pr || match;
-          var lastHit = null;
-          parsed.forEach(function (it3) {
-            var p3 = lastHit
-              ? lastHit.insertParagraph(it3.text, "After")
-              : paraRange.insertParagraph(it3.text, "After");
-            lastHit = p3;
-            setWordStyle(p3, mkStyle(it3));
-            if (it3.markered) lvlQueue.push({ p: p3, lv: it3.lv });
-          });
-          return ctx.sync().then(function () {
-            return self._applyListLevels(ctx, lvlQueue, how);
+      // 0.9.371: the TOC scan runs in its OWN Word.run BEFORE the op run -
+      // toc paragraph indexes only; any failure degrades to "no guard".
+      return self._tocParagraphIndexes().then(function (tocIdx) {
+        var rs = body.search(place);
+        rs.load("items");
+        return ctx.sync().then(function () {
+          var hits = (rs && rs.items) || [];
+          if (!hits.length) {
+            return insertAtEnd("anchor '" + place.slice(0, 60) + "' not found - end of document");
+          }
+          return _paraHitsInfo(ctx, hits, tocIdx).then(function (infos) {
+            var target = null, tocSkipped = 0;
+            infos.forEach(function (info) {
+              if (target) return;
+              if (info.toc) { tocSkipped++; return; }   // never write INTO the TOC field
+              target = info.range;
+            });
+            if (!target) {
+              return insertAtEnd("anchor only matched Table-of-Contents line(s) - inserted at end of document");
+            }
+            return seqInsert(function () { return target.insertParagraph(parsed[0].text, "After"); })
+              .then(function (r) {
+                return finish("after the paragraph containing '" + place.slice(0, 60) + "'" +
+                  (tocSkipped ? " - skipped " + tocSkipped + " Table-of-Contents line(s)" : ""), r);
+              });
           });
         });
       });
@@ -2979,6 +3047,76 @@ var nw = $("sess-new");
 
   WordDeck.prototype._wholeParaRangeOf = _wholeParaRange;   // delegate
 
+  // 0.9.371 anchor/pane-annotation hygiene. Word Find REJECTS line-break /
+  // control characters in the search string (InvalidArgument) and MATCHES
+  // the search's spaces against the TABS of Table-of-Contents entries -
+  // normalize both away before searching, and strip a baked '[TOC] '
+  // outline prefix so an anchor echoed from the outline still matches.
+  function normKeyW(s) {
+    return String(s == null ? "" : s).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, " ")
+      .replace(/\s+/g, " ").trim();
+  }
+  function normAnchorText(v) {
+    var s = normKeyW(v);
+    s = s.replace(/^\[TOC\]\s*/i, "");
+    return s.slice(0, 200);
+  }
+  function stripTocPrefix(s) {
+    return String(s == null ? "" : s).replace(/^\s*\[TOC\]\s*/i, "");
+  }
+
+  WordDeck.prototype._tocParagraphIndexes = function () {
+    // 0.9.371: indexes of body paragraphs whose styleBuiltIn is a built-in
+    // TOC style (toc1..toc9). Runs in its OWN Word.run ON PURPOSE: a
+    // Word build without Paragraph.styleBuiltIn rejects the whole
+    // collection load and poisons the context - that failure must cost
+    // only this throwaway run, never the caller's op context. Any failure
+    // returns {} = guard off (localized style names stay unread too).
+    var self = this;
+    return self.run("tocScan", function (ctx) {
+      var paras = ctx.document.body.paragraphs;
+      paras.load("styleBuiltIn");
+      return ctx.sync().then(function () {
+        var set = {};
+        for (var i = 0; i < paras.items.length; i++) {
+          var v = null;
+          try { v = paras.items[i].styleBuiltIn || null; } catch (eS) { v = null; }
+          if (v && /^toc[1-9]$/i.test(String(v))) set[i] = true;
+        }
+        return set;
+      });
+    }).catch(function () { return {}; });
+  };
+
+  function _paraHitsInfo(ctxX, hits, tocIdx) {
+    // 0.9.371 batch twin of _wholeParaRange: classify EVERY anchor hit in
+    // ONE paragraphs pass - normalized text match (tabs/cells flattened on
+    // BOTH sides, since Word Find already equated spaces with the entry's
+    // tabs) plus the TOC flag from the isolated scan. Missing-tocIdx or
+    // unmatched hits fall back to the raw search range (old behavior).
+    var paras = ctxX.document.body.paragraphs;
+    paras.load("text");
+    return ctxX.sync().then(function () {
+      return (hits || []).map(function (h) {
+        var raw = normKeyW(h && h.text);
+        var idx = -1, toc = false, range = h;
+        if (raw) {
+          for (var i = 0; i < paras.items.length; i++) {
+            if (normKeyW(paras.items[i].text).indexOf(raw) >= 0) {
+              idx = i;
+              toc = !!(tocIdx && tocIdx[i]);
+              range = paras.items[i].getAsRange ? paras.items[i].getAsRange() : paras.items[i].getRange("Whole");
+              break;
+            }
+          }
+        }
+        return { range: range, idx: idx, toc: toc };
+      });
+    });
+  }
+
+  WordDeck.prototype._paraHitsInfo = _paraHitsInfo;   // module-local, exposed for the deck-family
+
   WordDeck.prototype.addImage = function (payload) {
     // 0.9.209 - the MODEL (or the pane setting) decides where to insert:
     //   payload.place === "cursor"  -> the caret / selection ("Replace")
@@ -2986,8 +3124,7 @@ var nw = $("sess-new");
     //   any other non-empty string  -> ANCHOR text: insert right AFTER the
     //      first body match; anchor not found -> end of document (reported)
     //   missing/empty               -> caret when atCursor !== false, else end
-    var place = typeof payload.place === "string" && payload.place.trim()
-      ? payload.place.trim() : (payload.atCursor !== false ? "cursor" : "end");
+    var place = normAnchorText(payload.place) || (payload.atCursor !== false ? "cursor" : "end");
     return this.run("addImage", function (ctx) {
       if (place === "cursor") {
         ctx.document.getSelection().insertInlinePictureFromBase64(String(payload.b64), "Replace");
@@ -3167,17 +3304,17 @@ var nw = $("sess-new");
       var paraOk = function (v) { return typeof v === "number" && Math.floor(v) === v && v >= 1 && (!ctx || v <= ctx.paragraphCount); };
       var out = { type: t };
       if ((t === "insert_image" || t === "insert_paragraphs") && typeof op.place === "string" && op.place.trim()) {
-        var p0 = op.place.trim();
+        var p0 = normAnchorText(op.place);   // 0.9.371: single-line printable, [TOC] prefix gone
         if (p0 === "cursor" || p0 === "end") out.place = p0;
-        else if (p0.length >= 3) out.place = p0.slice(0, 200);  // an anchor text to insert after
+        else if (p0.length >= 3) out.place = p0;  // an anchor text to insert after
       }
       if (t === "move_text" || t === "copy_text") {
-        if (typeof op.find === "string" && op.find.trim()) out.find = op.find.trim().slice(0, 200);
+        if (typeof op.find === "string" && op.find.trim()) out.find = stripTocPrefix(op.find.trim()).slice(0, 200);   // 0.9.371
         else { invalid.push({ op: op, reason: t + " needs find (the text to " + (t === "move_text" ? "relocate" : "duplicate") + ")" }); return; }
-        if (typeof op.until === "string" && op.until.trim()) out.until = op.until.trim().slice(0, 200);
+        if (typeof op.until === "string" && op.until.trim()) out.until = stripTocPrefix(op.until.trim()).slice(0, 200);   // 0.9.371
         if (typeof op.count === "number" && op.count >= 1 && op.count <= 200) out.count = Math.floor(op.count);
         if (typeof op.place === "string" && op.place.trim() && op.place.trim() !== "end") {
-          out.place = op.place.trim() === "cursor" ? "end" : op.place.trim().slice(0, 200);
+          out.place = op.place.trim() === "cursor" ? "end" : normAnchorText(op.place);   // 0.9.371
         }
         if (typeof op.until !== "undefined" && typeof op.count !== "undefined") {
           invalid.push({ op: op, reason: t + ": give until OR count, not both" }); return;
@@ -3190,7 +3327,7 @@ var nw = $("sess-new");
         for (var i2 = 0; i2 < items.length; i2++) {
           var it = items[i2];
           if (!it || (typeof it.text !== "string" && it.text != null)) { bad("items must have string text"); return; }
-          itemsOk.push({ text: it.text == null ? "" : String(it.text), style: it.style || "normal" });
+          itemsOk.push({ text: it.text == null ? "" : stripTocPrefix(String(it.text)), style: it.style || "normal" });
         }
         if (!itemsOk.length) { bad("empty items"); return; }
         var headingsOnly = itemsOk.length >= 4;
@@ -3205,10 +3342,10 @@ var nw = $("sess-new");
         if (typeof op.image === "number" && op.image >= 1) {
           out.image = Math.floor(op.image);
         } else if (typeof op.find === "string" && op.find.trim()) {
-          out.find = op.find.trim().slice(0, 200);
+          out.find = stripTocPrefix(op.find.trim()).slice(0, 200);
         } else { invalid.push({ op: op, reason: "move_image needs either image:N (1-based inline picture from the outline) or find (text of the image paragraph)" }); return; }
         if (typeof op.place === "string" && op.place.trim()) {
-          out.place = op.place.trim() === "cursor" ? "end" : op.place.trim().slice(0, 200);
+          out.place = op.place.trim() === "cursor" ? "end" : normAnchorText(op.place);   // 0.9.371
         }
       } else if (t === "edit_paragraph") {
         if (!paraOk(op.para)) { bad("bad paragraph index"); return; }
@@ -3229,17 +3366,18 @@ var nw = $("sess-new");
             return;
           }
         }
-        out.para = op.para; out.text = op.text;
-        paraState[op.para] = op.text;
+        out.text = stripTocPrefix(op.text);   // 0.9.371
+        out.para = op.para;
+        paraState[op.para] = out.text;
       } else if (t === "replace_text") {
         if (typeof op.find !== "string" || op.find.length < 2) { bad("find must be at least 2 chars"); return; }
         if (typeof op.replace !== "string") { bad("missing replace"); return; }
-        out.find = op.find; out.replace = op.replace; out.all = op.all !== false;
+        out.find = stripTocPrefix(op.find); out.replace = stripTocPrefix(op.replace); out.all = op.all !== false;   // 0.9.371
         for (var pi = 1; pi <= 4096; pi++) {
           var curW = paraTextOf(pi);
           if (typeof curW !== "string") continue;
           // document-wide replace: hit every paragraph whose text carries it
-          var low = curW.toLowerCase(), f2 = op.find.toLowerCase(), ix;
+          var low = curW.toLowerCase(), f2 = out.find.toLowerCase(), ix;
           if (low.indexOf(f2) < 0) continue;
           var updated = curW;
           while ((ix = updated.toLowerCase().indexOf(f2)) >= 0) {
@@ -3262,7 +3400,7 @@ var nw = $("sess-new");
       } else if (t === "insert_comment") {
         if (typeof op.find !== "string" || op.find.length < 2) { bad("find must be at least 2 chars"); return; }
         if (typeof op.text !== "string" || !op.text) { bad("missing comment text"); return; }
-        out.find = op.find; out.text = op.text;
+        out.find = stripTocPrefix(op.find); out.text = stripTocPrefix(op.text);   // 0.9.371
       } else if (t === "delete_paragraph") {
         if (!paraOk(op.para)) { bad("bad paragraph index"); return; }
         out.para = op.para;
@@ -3272,7 +3410,7 @@ var nw = $("sess-new");
         var items3 = [];
         for (var i3 = 0; i3 < items2.length; i3++) {
           var it3 = items2[i3];
-          items3.push({ text: (it3 && it3.text != null) ? String(it3.text) : "", style: (it3 && it3.style) || "normal" });
+          items3.push({ text: (it3 && it3.text != null) ? stripTocPrefix(String(it3.text)) : "", style: (it3 && it3.style) || "normal" });
         }
         var headOnly2 = items3.length >= 4;
         for (var ih3 = 0; ih3 < items3.length; ih3++) {
@@ -3482,7 +3620,8 @@ function applyOps(deck, ops, ctx) {
       switch (op.type) {
         case "insert_paragraphs":
           return deck.insertParagraphs(op).then(function (res) {
-            lines.push({ ok: true, text: "insert " + op.items.length + " paragraph(s) -> " +
+            var okW = !(res && res.ok === false);   // 0.9.371: partial inserts arrive RESOLVED with a k-of-N note
+            lines.push({ ok: okW, text: (okW ? "insert " : "insert PARTIAL/FAILED - ") + op.items.length + " paragraph(s) -> " +
               ((res && res.how) || "end of document") +
               (op.place && op.place !== "end" ? " (model chose)" : "") });
           });
@@ -3686,7 +3825,7 @@ function applyOps(deck, ops, ctx) {
     var lines = [];
     lines.push("DOCUMENT OUTLINE: " + ctx.paragraphCount + " paragraphs, " +
       (ctx.tables || []).length + " table(s), host: " + ctx.host +
-      "\n(Paragraph text is CUT to its first 180 characters in this outline - the full text is NOT included. To read, quote, check or rewrite a paragraph, reply ONLY {\"kind\":\"read_paragraph\",\"paragraphs\":[N]} (1-based outline numbers, max 12) - the pane re-asks you with the COMPLETE text. Never quote or rewrite from a preview, and never edit what you have not fully read - especially on legal/official text.)");
+      "\n(Paragraph text is CUT to its first 180 characters in this outline - the full text is NOT included. To read, quote, check or rewrite a paragraph, reply ONLY {\"kind\":\"read_paragraph\",\"paragraphs\":[N]} (1-based outline numbers, max 12) - the pane re-asks you with the COMPLETE text. Never quote or rewrite from a preview, and never edit what you have not fully read - especially on legal/official text. Paragraphs prefixed [TOC] are Table-of-Contents field entries, NOT body text.)");
     if (ctx.selected && ctx.selected.length) {
       lines.push('CURRENT SELECTION: "' + String(ctx.selected).slice(0, 200) + '"');
     }
@@ -6621,6 +6760,15 @@ function applyOps(deck, ops, ctx) {
           var dr = document.createElement("div");
           dr.className = "oprowline1 doneline";
           dr.textContent = "\u2713 " + ((OPS_META[op.type] || { label: op.type }).label);
+          // 0.9.371: a RESOLVED partial (WordDeck returns ok:false with a
+          // k-of-N note) must stay visible in the completed list - the
+          // resultline zone closes with the proposal box once all rows end
+          var fl = null;
+          (addedLines || []).forEach(function (l) { if (l && l.ok === false) fl = l; });
+          if (fl) {
+            dr.className = "oprowline1 doneline opfailline";
+            dr.textContent = "\u26a0 " + fl.text;
+          }
           doneList.insertBefore(dr, doneList.firstChild);
           if (op._rowEl && op._rowEl.parentNode) op._rowEl.parentNode.removeChild(op._rowEl);
           if (op._gateRow) op._gateRow.done = true;

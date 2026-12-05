@@ -1,4 +1,25 @@
 # Changelog
+## [0.9.371] - 2026-12-05
+### Fixed
+- DocKick insert_paragraphs: the TOC-anchor field report ("Applied with 2
+  error(s)", insert after '6.5.5 Exception(s) 24'). Word Find matches the
+  search's spaces against the entry's tabs, so a model anchor taken from a
+  Table-of-Contents outline line hit the TOC field; the one whole-batch sync
+  died on item 3 and the pane's once-replay duplicated every landed paragraph
+  (items 1-2 landed twice inside the TOC, items 3-15 never arrived). Inserts
+  now sync PER ITEM: a failed item stops that insert with a visible
+  "inserted k of N" note (the op resolves, so the retry pass can never replay
+  landed paragraphs), and partials render in Completed actions as an amber
+  note row. Anchor hits inside TOC-styled paragraphs (styleBuiltIn toc1..toc9,
+  scanned in an isolated Word.run so old builds can't poison the op context)
+  are skipped; a TOC-only match inserts at the end with a note. Anchors are
+  normalized to single-line printable text ([TOC] prefix stripped, control
+  characters collapsed - Word Find rejects line breaks) and _wholeParaRange
+  matching is now tab-tolerant.
+- The outline and full paragraph reads bake [TOC] prefixes on TOC-styled
+  paragraphs (like the [L2]/[image xN] markers), and the model rules forbid
+  sourcing content, find/place anchors or insert targets from [TOC] lines.
+
 ## [0.4.3] - 2026-10-30
 ### Fixed
 - move_slide shipped without its OPS_META whitelist entry ("unknown op type

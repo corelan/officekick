@@ -763,6 +763,7 @@ body.dark .pt-copy { color: #FFFFFF; }   /* white in dark mode */
 /* progressive apply: completed-actions box + failed rows */
 .opsbox.donebox { margin-top: 8px; }
 .doneline { color: #2e9e5b; font-size: 12px; }
+.doneline.opfailline { color: #d9534f; }   /* 0.9.371: resolved-partial note row */
 .doneinline { margin: 4px 0 2px 2px; max-height: 170px; overflow-y: auto; }
 .opfailrow { opacity: .55; }
 

@@ -61,7 +61,7 @@ disappear, so the installer defaults to list-mode.
 
 | Action | What it does | Default policy |
 |---|---|---|
-| insert paragraphs | adds styled paragraphs (Title / Heading 1-3 / Quote / List Paragraph / Normal) at the end, at the caret or after an anchor; multiple items keep their proposed order - each lands after the previously inserted one | auto |
+| insert paragraphs | adds styled paragraphs (Title / Heading 1-3 / Quote / List Paragraph / Normal) at the end, at the caret or after an anchor; multiple items keep their proposed order - each lands after the previously inserted one. Each item syncs on its own (0.9.371): a Word-rejected item stops that insert with a visible "inserted k of N" row instead of losing the rest or duplicating the landed prefix on retry. Anchors are normalized to a single line and never resolve inside the Table of Contents - a [TOC]-matching anchor falls back to the end of the document with a note | auto |
 
 Sub-bullets: prefix an item's text with [L2] (up to [L9] for deeper indentation) and the pane makes it a real list item at that level; the outline shows existing list items the same way ([L2] markers, no marker = normal text).
 | edit paragraph | replaces one paragraph's text, keeping its style | auto |
@@ -93,6 +93,15 @@ conversation memory). Each proposed action row has a red **X** to remove it
 from the list (second click confirms the removal) before applying.
 Deletions keep their indices consistent while a batch applies (earlier
 deletions shift the later ones).
+
+**Table of Contents in the outline (0.9.371)**: paragraphs of the TOC field
+carry a `[TOC]` prefix in the outline AND in full paragraph reads (styles
+TOC 1-9) so the model never mistakes them for body content - it is told to
+never quote them, never anchor on their text (the trailing number is a page
+number, not part of the heading) and never insert after them. The applier
+enforces this too: anchor hits inside the TOC field are skipped and a
+TOC-only match inserts at the end of the document with a visible note (text
+written into a TOC field would vanish at the next field update).
 
 **Typography law**: running text (an essay, article, report body) is ALWAYS
 the Normal style - the model uses "title" for at most one title paragraph
@@ -138,7 +147,9 @@ improve it), the pane fetches it before the model answers:
 
 Quoting or rewriting from a preview truncates hidden content (field report: a
 legal letter where paragraph 34 ran far past the preview), so DocKick never
-edits text the model has not fully read.
+edits text the model has not fully read. Full reads carry the same
+annotations as the outline ([L2]-level markers, [image xN] counts and the
+[TOC] prefix on Table-of-Contents entries, 0.9.371).
 
 ## Translate the document in place
 

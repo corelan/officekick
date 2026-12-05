@@ -74,10 +74,15 @@
       return { text: true, comments: true, tables: true, selection: true, host: "DocKick simulator" };
     },
     getContext: async function () {
+      // 0.9.371: [TOC] marker parity with WordDeck.getContext - sim
+      // paragraphs styled TOC n are Table-of-Contents lines
       return {
         documentName: "DocKick simulator document",
         paragraphCount: paras.length,
-        paragraphs: paras.map(function (p, i) { return { idx: i, text: simParaText(p), style: p.style }; }),
+        paragraphs: paras.map(function (p, i) {
+          const t = simParaText(p);
+          return { idx: i, text: /^toc/i.test(String(p.style || "")) ? "[TOC] " + t : t, style: p.style };
+        }),
         tables: tables.map(function (t, i) { return { idx: i, values: t.values }; }),
         comments: comments.slice(),
         selected: "",
@@ -94,6 +99,7 @@
         const p = paras[n - 1];
         let t = simParaText(p);
         if (p.image) t = (t ? t + " " : "") + "[image x1]";
+        if (/^toc/i.test(String(p.style || ""))) t = "[TOC] " + t;   // 0.9.371 parity
         parts.push("PARAGRAPH " + n + " (" + (p.style || "Normal") + '): "' +
           String(t).replace(/\r|\n/g, " | ") + '"');
       });
@@ -107,8 +113,15 @@
       return { ok: true };
     },
     insertParagraphs: async function (op) {
+      // 0.9.371: surface the anchor in `how` so the action row proves the
+      // validator's [TOC]-strip (the sim stub still appends at END - it never
+      // runs Word.js insert paths)
+      const p0 = String(op.place == null ? "" : op.place).trim();
+      const how = (!p0 || p0 === "end") ? "end of document"
+        : (p0 === "cursor" ? "at caret/selection"
+        : "after '" + p0.slice(0, 40) + "' (sim: appended at end)");
       (op.items || []).forEach(function (it) {
-        const pl = parseSimListMarker(it.text);
+        const pl = parseSimListMarker(String(it.text == null ? "" : it.text).replace(/^\s*\[TOC\]\s*/i, ""));   // 0.9.371 marker strip parity
         const kind = styleName(it.style);
         paras.push({
           text: pl.txt,
@@ -116,7 +129,7 @@
           level: pl.lv > 0 ? pl.lv : null,
         });
       });
-      return { ok: true, where: "end" };
+      return { ok: true, where: p0 === "cursor" ? "cursor" : "end", how: how };
     },
     editParagraph: async function (index, text) {
       if (!paras[index]) throw new FriendlyError("Paragraph " + (index + 1) + " does not exist");   // 0.9.307: 1-based
