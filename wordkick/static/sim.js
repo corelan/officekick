@@ -75,18 +75,68 @@
     },
     getContext: async function () {
       // 0.9.371: [TOC] marker parity with WordDeck.getContext - sim
-      // paragraphs styled TOC n are Table-of-Contents lines
+      // paragraphs styled TOC n are Table-of-Contents lines.
+      // 0.9.372: byte-parallel twin of outlineSelectTwin - TOC field runs
+      // collapse to one line, ALL headings stay listed, body paragraphs fill
+      // the window; the outline never silently caps a document.
+      const raws = paras.map(function (p, i) {
+        const st = String(p.style || "");
+        const t0 = /^toc/i.test(st) ? "[TOC] " + simParaText(p) : simParaText(p);
+        return { idx: i, text: t0, style: p.style, toc: /^toc/i.test(st),
+                 head: !/^toc/i.test(st) && /^(title|heading\s*[1-3])\b/i.test(st) };
+      });
+      const maxLines = 500, maxChars = 36000;   // wordpane twin defaults (ollama tightens via outlineCharBudget pane-side)
+      const runs = [], bodyK = [], headSet = {};
+      let headTotal = 0;
+      raws.forEach(function (it, k) {
+        if (it.toc) {
+          const last = runs.length ? runs[runs.length - 1] : null;
+          if (last && last.endIdx === k - 1) { last.endIdx = k; last.n++; }
+          else runs.push({ startIdx: k, endIdx: k, n: 1 });
+          return;
+        }
+        if (it.head) { headSet[k] = true; headTotal++; return; }
+        if (!String(it.text || "").trim()) return;
+        bodyK.push(k);
+      });
+      const out = [];
+      let chars = 0, headShown = 0, bodyShown = 0;
+      const emit = function (idx, style, text, kind) {
+        if (out.length >= maxLines || chars + text.length > maxChars) return false;
+        out.push({ idx: idx, text: text, style: style });
+        chars += text.length;
+        if (kind === "head") headShown++;
+        else if (kind === "body") bodyShown++;
+        return true;
+      };
+      let k = 0;
+      while (k < raws.length) {
+        const it = raws[k];
+        if (it.toc) {
+          const runStart = k; let n = 1;
+          while (k + 1 < raws.length && raws[k + 1].toc) { k++; n++; }
+          emit(raws[runStart].idx, raws[runStart].style,
+            "[TOC] Table of Contents field - " + n + " entr" + (n === 1 ? "y" : "ies") +
+            (n > 1 ? " (paragraphs " + (runStart + 1) + "-" + (k + 1) + " not listed)" : " (not listed)"), "toc");
+        } else if (headSet[k]) {
+          emit(it.idx, it.style, it.text, "head");
+        } else if (bodyK.indexOf(k) >= 0) {
+          emit(it.idx, it.style, it.text, "body");
+        }
+        k++;
+      }
       return {
         documentName: "DocKick simulator document",
         paragraphCount: paras.length,
-        paragraphs: paras.map(function (p, i) {
-          const t = simParaText(p);
-          return { idx: i, text: /^toc/i.test(String(p.style || "")) ? "[TOC] " + t : t, style: p.style };
-        }),
+        paragraphs: out,
         tables: tables.map(function (t, i) { return { idx: i, values: t.values }; }),
         comments: comments.slice(),
         selected: "",
         host: "DocKick simulator",
+        outlineStats: { headTotal: headTotal, headShown: headShown, headSkipped: headTotal - headShown,
+          bodyShown: bodyShown, bodySkipped: bodyK.length - bodyShown,
+          tocRuns: runs.length, tocParas: runs.reduce(function (a, r) { return a + r.n; }, 0),
+          chars: chars, lines: out.length },
       };
     },
     readParagraphs: async function (idxs) {

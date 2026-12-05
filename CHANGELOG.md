@@ -1,4 +1,16 @@
 # Changelog
+## [0.9.372] - 2026-12-05
+### Changed
+- DocKick outline: no more silent caps for large documents (user rule: size
+  may only select the mechanism, never hide content). The flat 300-paragraph
+  ask-path cap and the hidden 20,000-char post-slice in the context assembly
+  (which truncated the outline MID-LIST and even made coverage headers lie)
+  are gone. One mechanism for any size: the Table-of-Contents field collapses
+  to one summary line, ALL section headings stay listed (real 1-based numbers
+  addressable via read_paragraph), body paragraphs fill a per-provider window
+  (16k chars for small-context ollama/llamacpp routes, 36k otherwise, 500
+  lines max), and the outline header states the honest counts of what is
+  listed vs not (read_paragraph them by number). Sim deck mirrors the twin.
 ## [0.9.371] - 2026-12-05
 ### Fixed
 - DocKick insert_paragraphs: the TOC-anchor field report ("Applied with 2

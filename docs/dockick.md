@@ -151,6 +151,16 @@ edits text the model has not fully read. Full reads carry the same
 annotations as the outline ([L2]-level markers, [image xN] counts and the
 [TOC] prefix on Table-of-Contents entries, 0.9.371).
 
+**Outline coverage (0.9.372)**: documents of ANY size get the same outline
+mechanism - nothing is silently capped. The Table-of-Contents field collapses
+to one summary line, ALL section headings are always listed (their 1-based
+numbers are directly addressable via `read_paragraph`), and body paragraphs
+fill a window sized per routed provider (tighter for small-context local
+Ollama/llama.cpp models, full for cloud/OpenAI-sized contexts). The outline
+header prints the honest counts: what is listed and how many body paragraphs
+are not, with the reminder to `read_paragraph` them by number. There is no
+post-slice anywhere in the context assembly.
+
 ## Translate the document in place
 
 The **Translate** button (below Run) replaces the document text with a

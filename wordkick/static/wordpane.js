@@ -2034,9 +2034,14 @@ var nw = $("sess-new");
   WordDeck.prototype.getContext = function (opts) {
     opts = opts || {};
     var self = this;
-    // 0.9.371: the [TOC] marker scan runs in an ISOLATED Word.run alongside
-    // this read (styleBuiltIn toc1..toc9) and is merged into the outline -
-    // a failed scan (old builds) costs one wasted call and no markers.
+    // 0.9.371/372: the style scan (TOC fields + section headings) runs in an
+    // ISOLATED Word.run BEFORE the read - a failed styleBuiltIn collection
+    // load (old builds) degrades to empty sets, never poisons the read context.
+    return self._styleScan().then(function (scan) {
+    // 0.9.372: the ask-path outline is no longer a silent 300-paragraph cap -
+    // _outlineSelect collapses TOC field runs to one line each, lists ALL
+    // section headings (addressability: read_paragraph works on their real
+    // numbers) and fills a body window; the header prints the honest counts.
     var main = this.run("getContext", function (ctx) {
       var body = ctx.document.body;
       var paras = body.paragraphs;
@@ -2061,12 +2066,11 @@ var nw = $("sess-new");
           } catch (eLI) { /* not a list item - flat */ }
         }
         return ctx.sync().then(function () {
-        var capN = opts.noCap ? paras.items.length : 300;   // translate reads the WHOLE document
-        var n = Math.min(opts.maxParas || paras.items.length, capN);
+        var total = paras.items.length;
         var t0 = null;
-        var items = [];
+        var raws = [];   // outline candidates for EVERY paragraph
         var imageCount = 0;
-        for (var i = 0; i < n; i++) {
+        for (var i = 0; i < total; i++) {
           var ptxt = paras.items[i].text || "";
           var np = 0;
           try { np = (paras.items[i].inlinePictures && paras.items[i].inlinePictures.items) ? paras.items[i].inlinePictures.items.length : 0; } catch (eI) { }
@@ -2079,8 +2083,13 @@ var nw = $("sess-new");
             try { lvW = Number(paras.items[i].listItem.level) || 0; } catch (eLv) { lvW = 0; }
           }
           if (lvW > 0) ptxt = "[L" + Math.min(lvW + 1, 9) + "] " + ptxt;
-          items.push({ idx: i, text: ptxt, style: paras.items[i].style || "Normal" });
+          var stW = String(paras.items[i].style || "Normal");
+          var tocW = !!(scan.tocIdx && scan.tocIdx[i]) || /^toc\b/i.test(stW);
+          var headW = !!(scan.headIdx && scan.headIdx[i]) || /^(title|heading\s*[1-3])\b/i.test(stW);
+          if (tocW) ptxt = "[TOC] " + ptxt;   // 0.9.371 read-side marker
+          raws.push({ idx: i, text: ptxt, style: stW, toc: tocW, head: headW });
         }
+        var selO = outlineSelectTwin(raws, opts);
         // 0.9.360: table CONTENT in the outline (was a hardcoded tables: []
         // - the model saw "0 table(s)" even in a document full of tables).
         // WordApi rows/cells with per-table/cell guards: a build without the
@@ -2134,22 +2143,16 @@ var nw = $("sess-new");
           });
         };
         return buildTables().then(function (tablesData) {
-          return { documentName: "document", paragraphCount: paras.items.length,
+          return { documentName: "document", paragraphCount: total,
                    images: imageCount,
-                   paragraphs: items, tables: tablesData, selected: sel.text || "", host: self.capabilities().host };
+                   paragraphs: selO.items, tables: tablesData, selected: sel.text || "", host: self.capabilities().host,
+                   outlineStats: selO.stats };
         });
         });
       });
     });
-    // 0.9.371: bake [TOC] prefixes like the [L2]/[image xN] markers - the
-    // model must never treat a Table-of-Contents field line as body content
-    return Promise.all([main, self._tocParagraphIndexes()]).then(function (r) {
-      var data = r[0], tocIdx = r[1] || {};
-      (data.paragraphs || []).forEach(function (p) {
-        if (tocIdx[p.idx] || /^toc\b/i.test(String(p.style || ""))) p.text = "[TOC] " + p.text;
-      });
-      return data;
-    });
+    return main;
+    }.bind(this));
   };
 
   // 0.9.355: COMPLETE text of specific 1-based paragraphs (read_paragraph) -
@@ -2198,8 +2201,8 @@ var nw = $("sess-new");
         });
       });
     });
-    return Promise.all([main, self._tocParagraphIndexes()]).then(function (r) {
-      var lines2 = String(r[0] || ""), tocIdx = r[1] || {};
+    return Promise.all([main, self._styleScan()]).then(function (r) {
+      var lines2 = String(r[0] || ""), tocIdx = (r[1] && r[1].tocIdx) || {};
       if (!lines2) return lines2;
       // 0.9.371: prefix the [TOC] marker on full-read lines the same way the
       // outline does (PARAGRAPH N -> 1-based; scan indexes are 0-based)
@@ -3066,27 +3069,101 @@ var nw = $("sess-new");
   }
 
   WordDeck.prototype._tocParagraphIndexes = function () {
-    // 0.9.371: indexes of body paragraphs whose styleBuiltIn is a built-in
-    // TOC style (toc1..toc9). Runs in its OWN Word.run ON PURPOSE: a
-    // Word build without Paragraph.styleBuiltIn rejects the whole
-    // collection load and poisons the context - that failure must cost
-    // only this throwaway run, never the caller's op context. Any failure
-    // returns {} = guard off (localized style names stay unread too).
+    // 0.9.372 compat wrapper around the style scan (TOC indexes only)
     var self = this;
-    return self.run("tocScan", function (ctx) {
+    return self._styleScan().then(function (scan) { return scan.tocIdx; });
+  };
+
+  WordDeck.prototype._styleScan = function () {
+    // 0.9.371/372: index sets for TOC FIELD paragraphs (styleBuiltIn
+    // toc1..toc9) and section HEADINGS (title/heading1..heading3). Runs in
+    // its OWN Word.run ON PURPOSE: a Word build without Paragraph.styleBuiltIn
+    // rejects the whole collection load and poisons the context - that
+    // failure must cost only this throwaway run, never the caller's op
+    // context. Any failure returns empty sets = guard off (localized style
+    // names stay unread too; the regex fallbacks on the loaded .style cover
+    // English display names).
+    var self = this;
+    return self.run("styleScan", function (ctx) {
       var paras = ctx.document.body.paragraphs;
       paras.load("styleBuiltIn");
       return ctx.sync().then(function () {
-        var set = {};
+        var toc = {}, heads = {};
         for (var i = 0; i < paras.items.length; i++) {
           var v = null;
           try { v = paras.items[i].styleBuiltIn || null; } catch (eS) { v = null; }
-          if (v && /^toc[1-9]$/i.test(String(v))) set[i] = true;
+          if (!v) continue;
+          var tok = String(v);
+          if (/^toc[1-9]$/i.test(tok)) toc[i] = true;
+          else if (/^(title|heading[1-3])$/i.test(tok)) heads[i] = true;
         }
-        return set;
+        return { tocIdx: toc, headIdx: heads };
       });
-    }).catch(function () { return {}; });
+    }).catch(function () { return { tocIdx: {}, headIdx: {} }; });
   };
+
+  function outlineSelectTwin(raws, opts) {
+    // 0.9.372: a document SIZE may only SELECT the presentation mechanism,
+    // never silently hide content (user rule). One outline mechanism for
+    // any size: contiguous [TOC] field runs collapse to ONE summary line
+    // each, ALL section headings stay listed (they are the addressability
+    // backbone - read_paragraph works on their real numbers), body
+    // paragraphs fill the remaining window. Emits in DOCUMENT ORDER so the
+    // outline paragraph numbers stay ascending. The header prints the
+    // honest counts of what the window left out. Sim decks mirror this
+    // byte-for-byte (outlineSelectTwin).
+    opts = opts || {};
+    var maxLines = (opts && opts.noCap) ? Infinity : (opts.maxParas || 500);
+    var maxChars = (opts && opts.noCap) ? Infinity : (opts.outlineChars || 36000);
+    var runs = [], body = [], headTotal = 0;
+    (raws || []).forEach(function (it, k) {
+      if (it.toc) {
+        var last = runs.length ? runs[runs.length - 1] : null;
+        if (last && last.endIdx === k - 1) { last.endIdx = k; last.n++; }
+        else runs.push({ startIdx: k, endIdx: k, n: 1 });
+        return;
+      }
+      if (it.head) { headTotal++; return; }   // headings always in - counted, not windowed
+      if (!String(it.text || "").trim()) return;   // empty lines never render anyway
+      body.push(k);
+    });
+    var bodyMap = {};
+    body.forEach(function (k) { bodyMap[k] = true; });
+    var headSet = {};
+    (raws || []).forEach(function (it, k) { if (it.head && !it.toc) headSet[k] = true; });
+    var out = [], chars = 0, headShown = 0, bodyShown = 0;
+    var emit = function (it, text) {
+      var s = String(text == null ? "" : text);
+      if (out.length >= maxLines || chars + s.length > maxChars) return false;
+      out.push({ idx: it.idx, text: s, style: it.style });
+      chars += s.length;
+      return true;
+    };
+    var k = 0;
+    while (k < raws.length) {
+      var it = raws[k];
+      if (it.toc) {
+        var runStart = k, n = 1;
+        while (k + 1 < raws.length && raws[k + 1].toc) { k++; n++; }
+        var first = raws[runStart];
+        emit({ idx: first.idx, style: first.style,
+               text: "[TOC] Table of Contents field - " + n + " entr" + (n === 1 ? "y" : "ies") +
+                 (n > 1 ? " (paragraphs " + (runStart + 1) + "-" + (k + 1) + " not listed)" : " (not listed)") });
+      } else if (headSet[k]) {
+        if (emit(it, it.text)) headShown++;
+      } else if (bodyMap[k]) {
+        if (emit(it, it.text)) bodyShown++;
+      }
+      k++;
+    }
+    return { items: out, stats: {
+      headTotal: headTotal, headShown: headShown, headSkipped: headTotal - headShown,
+      bodyShown: bodyShown, bodySkipped: body.length - bodyShown,
+      tocRuns: runs.length, tocParas: runs.reduce(function (a, r) { return a + r.n; }, 0),
+      chars: chars, lines: out.length
+    } };
+  }
+  WordDeck.prototype._outlineSelect = outlineSelectTwin;
 
   function _paraHitsInfo(ctxX, hits, tocIdx) {
     // 0.9.371 batch twin of _wholeParaRange: classify EVERY anchor hit in
@@ -3823,13 +3900,20 @@ function applyOps(deck, ops, ctx) {
   // ------------------------------------------------------------------ //
   function formatContext(ctx) {
     var lines = [];
+    var stO = ctx.outlineStats || null;
     lines.push("DOCUMENT OUTLINE: " + ctx.paragraphCount + " paragraphs, " +
       (ctx.tables || []).length + " table(s), host: " + ctx.host +
+      (stO ? "\n(OUTLINE COVERAGE - size only selects the presentation, nothing is silently hidden: " +
+        (stO.tocParas ? "the Table-of-Contents field (" + stO.tocParas + " paragraphs) shows as " + stO.tocRuns + " summary line(s)" : "no TOC field") +
+        "; ALL " + stO.headShown + " section heading(s) listed" +
+        (stO.headSkipped ? " (" + stO.headSkipped + " heading(s) over the outline budget - read_paragraph them)" : "") +
+        "; " + stO.bodyShown + " body paragraph(s) listed" +
+        (stO.bodySkipped ? " - " + stO.bodySkipped + " body paragraph(s) NOT listed: read_paragraph them by number when needed" : "") + ")" : "") +
       "\n(Paragraph text is CUT to its first 180 characters in this outline - the full text is NOT included. To read, quote, check or rewrite a paragraph, reply ONLY {\"kind\":\"read_paragraph\",\"paragraphs\":[N]} (1-based outline numbers, max 12) - the pane re-asks you with the COMPLETE text. Never quote or rewrite from a preview, and never edit what you have not fully read - especially on legal/official text. Paragraphs prefixed [TOC] are Table-of-Contents field entries, NOT body text.)");
     if (ctx.selected && ctx.selected.length) {
       lines.push('CURRENT SELECTION: "' + String(ctx.selected).slice(0, 200) + '"');
     }
-    (ctx.paragraphs || []).slice(0, 400).forEach(function (p) {
+    (ctx.paragraphs || []).forEach(function (p) {
       var t = String(p.text || "").replace(/\r|\n/g, " ");
       if (t.length > 180) t = t.slice(0, 180) + "…";
       if (!t.trim()) return;
@@ -3839,9 +3923,11 @@ function applyOps(deck, ops, ctx) {
       lines.push("    table " + (t.idx + 1) + ": " +
         (t.values || []).slice(0, 8).map(function (r) { return r.join(" | "); }).join(" // "));
     });
-    var total = lines.join("\n");
-    if (total.length > 20000) total = total.slice(0, 20000) + "\n…[truncated]";
-    return total;
+    // 0.9.372: NO post-slice here - the 20000-char mid-stream cut made the
+    // coverage header lie and silently dropped outline lines. The honest
+    // bounds live in outlineSelectTwin (line + char budgets, stated in the
+    // header); everything selected here is delivered.
+    return lines.join("\n");
   }
 
   function currentProfile() {
@@ -3851,6 +3937,22 @@ function applyOps(deck, ops, ctx) {
     if (prof) return prof;
     var def = SK.cfg.defaultProfile;
     return (SK.cfg.profiles || []).find(function (p) { return p.name === def; }) || (SK.cfg.profiles || [])[0] || null;
+  }
+
+  function outlineCharBudget() {
+    // 0.9.372: the outline char budget selects the presentation per ROUTED
+    // provider - small-context local models (ollama/llamacpp) get a tighter
+    // window, cloud/OpenAI-sized contexts the full one. Never a silent cap:
+    // the outline header states what was listed and what to read_paragraph.
+    var prof = currentProfile();
+    var conn = null;
+    if (prof && SK.cfg) {
+      conn = (SK.cfg.connections || []).filter(function (c) {
+        return c.name === ((prof.content && prof.content.connection) || "");
+      })[0] || null;
+    }
+    var t = conn ? String(conn.type || "") : "";
+    return (t === "ollama" || t === "llamacpp") ? 16000 : 36000;
   }
 
   // ---- cancel the current run: flips the flag (checked between steps) and
@@ -4966,7 +5068,7 @@ function applyOps(deck, ops, ctx) {
     syncAutoApplyCheckbox();
     var wantCtx = $("chat-context").checked;
     setStatus("Collecting document context…", "busy");
-    var ctxPromise = wantCtx ? SK.deck.getContext({}).catch(function (err) {
+    var ctxPromise = wantCtx ? SK.deck.getContext({ outlineChars: outlineCharBudget() }).catch(function (err) {
       setStatus("Could not read the deck (" + err.message + ") - continuing without context.", "error");
       return null;
     }) : Promise.resolve(null);
